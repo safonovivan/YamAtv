@@ -60,6 +60,7 @@ import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
+import com.safonov.yamatv14.ui.screens.PLAYER_QUEUE_KEY_PREFIX
 import com.safonov.yamatv14.ui.screens.buildHomeRows
 import com.safonov.yamatv14.ui.screens.detailTopKey
 import com.safonov.yamatv14.ui.screens.detailTrackKey
@@ -511,6 +512,19 @@ private fun AuthorizedRoot(
             }
         }
 
+        // Видимые кнопки ряда плеера в порядке слева направо: пульт ходит по этому списку
+        // явно, а не автотрассировкой Compose (иначе Left с Play/Pause уходил в сайдбар за оверлеем).
+        val overlayControlKeys = buildList {
+            add("player:prev")
+            add(AppSection.PLAYER.firstFocusKey)
+            add("player:next")
+            if (currentTrack != null) add("player:like")
+            if (currentTrack != null && playerState.supportsRepeatShuffle) {
+                add("player:repeat")
+                add("player:shuffle")
+            }
+            if (currentTrack != null && queueIsWave) add("player:waveSettings")
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -519,12 +533,6 @@ private fun AuthorizedRoot(
                     if (waveSettingsOpen) {
                         false
                     } else {
-                        val overlayLastKey = when {
-                            currentTrack == null -> "player:next"
-                            queueIsWave -> "player:waveSettings"
-                            playerState.supportsRepeatShuffle -> "player:shuffle"
-                            else -> "player:like"
-                        }
                         handleDpad(
                             event,
                             section,
@@ -532,7 +540,9 @@ private fun AuthorizedRoot(
                             contentFirstKey,
                             coordinator,
                             playerOpen,
-                            overlayLastKey
+                            overlayControlKeys,
+                            playerState.queue.size,
+                            playerState.currentIndex
                         )
                     }
                 }
@@ -619,7 +629,8 @@ private fun AuthorizedRoot(
                 PlayerOverlay(
                     coordinator = coordinator,
                     currentTrack = liveTrack,
-                    queueSize = livePlayerState.queue.size,
+                    queue = livePlayerState.queue,
+                    currentIndex = livePlayerState.currentIndex,
                     liked = liveTrack?.let { track ->
                         homeState.likedTracks.any { it.id == track.id }
                     } ?: false,
@@ -644,7 +655,8 @@ private fun AuthorizedRoot(
                     onNext = { playerNext() },
                     onCycleRepeat = { player.cycleRepeat() },
                     onToggleShuffle = { player.toggleShuffle() },
-                    onOpenWaveSettings = { waveSettingsOpen = true }
+                    onOpenWaveSettings = { waveSettingsOpen = true },
+                    onSelectQueue = { index -> player.selectQueueItem(index) }
                 )
             }
             if (playerOpen && waveSettingsOpen) {
@@ -664,7 +676,9 @@ private fun AuthorizedRoot(
  * - Left с первого элемента контента уводит в сайдбар на активный пункт;
  * - Right из сайдбара возвращает в контент: на запомненный элемент, если он в композиции,
  *   иначе на первый видимый элемент контента (защита от «застрявшего» Right);
- * - в оверлее плеера фокус не выходит за пределы кнопок плеера.
+ * - в плеере (P5-04): Up/Down не выводят фокус из плеера; Down из ряда кнопок переводит
+ *   в ленту очереди на текущий трек, Left/Right по ленте упираются в первый/последний трек,
+ *   Up из ленты возвращает фокус на Play/Pause.
  */
 private fun handleDpad(
     event: KeyEvent,
@@ -673,15 +687,51 @@ private fun handleDpad(
     contentFirstKey: String,
     coordinator: FocusCoordinator,
     overlayOpen: Boolean,
-    overlayLastKey: String
+    overlayControlKeys: List<String>,
+    overlayQueueCount: Int = 0,
+    overlayQueueIndex: Int = -1
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val current = coordinator.currentKey ?: return false
     if (overlayOpen) {
+        if (current.startsWith(PLAYER_QUEUE_KEY_PREFIX)) {
+            return when {
+                event.key == Key.DirectionUp -> {
+                    coordinator.request(AppSection.PLAYER.firstFocusKey)
+                    true
+                }
+                event.key == Key.DirectionDown -> true
+                event.key == Key.DirectionLeft && current == "${PLAYER_QUEUE_KEY_PREFIX}0" -> true
+                event.key == Key.DirectionRight &&
+                    current == "${PLAYER_QUEUE_KEY_PREFIX}${overlayQueueCount - 1}" -> true
+                else -> false
+            }
+        }
+        val controlIndex = overlayControlKeys.indexOf(current)
         return when {
-            event.key == Key.DirectionUp || event.key == Key.DirectionDown -> true
-            event.key == Key.DirectionLeft && current == "player:prev" -> true
-            event.key == Key.DirectionRight && current == overlayLastKey -> true
+            event.key == Key.DirectionUp -> true
+            event.key == Key.DirectionDown -> {
+                if (overlayQueueCount > 0 && overlayQueueIndex in 0 until overlayQueueCount) {
+                    coordinator.request("$PLAYER_QUEUE_KEY_PREFIX$overlayQueueIndex")
+                }
+                true
+            }
+            event.key == Key.DirectionLeft -> {
+                if (controlIndex > 0) {
+                    coordinator.request(overlayControlKeys[controlIndex - 1])
+                } else if (controlIndex < 0) {
+                    coordinator.request(AppSection.PLAYER.firstFocusKey)
+                }
+                true
+            }
+            event.key == Key.DirectionRight -> {
+                if (controlIndex in 0 until overlayControlKeys.lastIndex) {
+                    coordinator.request(overlayControlKeys[controlIndex + 1])
+                } else if (controlIndex < 0) {
+                    coordinator.request(AppSection.PLAYER.firstFocusKey)
+                }
+                true
+            }
             else -> false
         }
     }

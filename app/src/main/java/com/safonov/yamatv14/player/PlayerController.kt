@@ -183,6 +183,18 @@ class PlayerController(
         saveState()
     }
 
+    /** Переход к треку очереди по индексу (экран плеера): с начала и с воспроизведением. */
+    fun selectQueueItem(index: Int) {
+        val mediaController = controller ?: return
+        val count = mediaController.mediaItemCount
+        if (index !in 0 until count) return
+        clearErrorState()
+        mediaController.seekTo(index, 0L)
+        mediaController.play()
+        publish()
+        saveState()
+    }
+
     /** Переключает режим повтора: выкл -> вся очередь -> один трек (только likes/альбомы). */
     fun cycleRepeat() {
         if (!kind.supportsRepeatShuffle) return
