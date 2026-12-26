@@ -39,10 +39,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.player.RepeatMode
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
@@ -60,6 +68,12 @@ import com.safonov.yamatv14.ui.theme.Yam
 /** Префикс focusKey карточек очереди на экране плеера (`player:queue:<index>`). */
 internal const val PLAYER_QUEUE_KEY_PREFIX = "player:queue:"
 
+/**
+ * Экран плеера в эталонном виде YamAtv14: обложка 260 dp слева от трека и исполнителя,
+ * фон-обложка с размытием, горизонтальная лента очереди с обложками, круглые кнопки
+ * с белыми иконками и акцентной заливкой в фокусе. Навигация и пульт — наша логика (R-043):
+ * ключи focusTarget и порядок обхода задаёт `overlayControlKeys` в AppRoot.
+ */
 @Composable
 fun PlayerOverlay(
     coordinator: FocusCoordinator,
@@ -78,6 +92,8 @@ fun PlayerOverlay(
     durationMs: Long = 0L,
     repeatMode: RepeatMode = RepeatMode.OFF,
     shuffleEnabled: Boolean = false,
+    /** Фон-обложка как в эталоне (по умолчанию включена; переключатель — в P6-02). */
+    backgroundEnabled: Boolean = true,
     onTogglePlayPause: () -> Unit = {},
     onToggleLike: () -> Unit = {},
     onPrev: () -> Unit = {},
@@ -97,7 +113,32 @@ fun PlayerOverlay(
     }
 
     Box(Modifier.fillMaxSize().background(Yam.Background)) {
-        Column(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 12.dp)) {
+        // Фон-обложка как в эталоне: размытие 50 dp, прозрачность 0.5 и затемняющий градиент.
+        if (currentTrack != null && backgroundEnabled && currentTrack.coverUri != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(currentTrack.coverUri)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(50.dp)
+                    .graphicsLayer { alpha = 0.5f }
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x33000000), Color(0x99000000))
+                        )
+                    )
+            )
+        }
+
+        Column(Modifier.fillMaxSize().padding(vertical = 28.dp)) {
             val status = when {
                 currentTrack == null -> null
                 isBuffering -> "ЗАГРУЗКА…"
@@ -113,29 +154,166 @@ fun PlayerOverlay(
                     letterSpacing = 1.4.sp,
                     modifier = Modifier.padding(horizontal = 40.dp)
                 )
-                Spacer(Modifier.height(6.dp))
             }
+
             if (currentTrack != null) {
-                Column(Modifier.padding(horizontal = 40.dp)) {
-                    Text(
-                        text = currentTrack.title,
-                        color = Yam.TextPrimary,
-                        fontSize = 30.sp,
-                        lineHeight = 36.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 40.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Cover(
+                        uri = currentTrack.coverUri,
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
-                    Text(
-                        text = currentTrack.artist,
-                        color = Yam.TextSecondary,
-                        fontSize = 17.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    ProgressIndicator(positionMs = positionMs, durationMs = durationMs)
+                    Spacer(Modifier.width(34.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = currentTrack.title,
+                            color = Yam.TextPrimary,
+                            fontSize = 30.sp,
+                            lineHeight = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = currentTrack.artist,
+                            color = Yam.TextSecondary,
+                            fontSize = 17.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        if (likeError != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = likeError,
+                                color = Yam.Love,
+                                fontSize = 13.sp
+                            )
+                        }
+                        if (notice != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = notice,
+                                color = Yam.Love,
+                                fontSize = 13.sp
+                            )
+                        }
+                        if (playerError != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = playerError,
+                                color = Yam.Love,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(22.dp))
+                        ProgressIndicator(positionMs = positionMs, durationMs = durationMs)
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PlayerRoundButton(
+                                icon = Icons.Rounded.SkipPrevious,
+                                description = "Previous",
+                                key = "player:prev",
+                                slot = slot,
+                                coordinator = coordinator,
+                                size = 58,
+                                onClick = onPrev
+                            )
+                            Spacer(Modifier.width(18.dp))
+                            Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                                PlayerRoundButton(
+                                    icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    description = "Play/Pause",
+                                    key = AppSection.PLAYER.firstFocusKey,
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    size = 78,
+                                    onClick = onTogglePlayPause,
+                                    focusedScale = 1f
+                                )
+                                if (isBuffering) {
+                                    CircularProgressIndicator(
+                                        color = Yam.Accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(92.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(18.dp))
+                            PlayerRoundButton(
+                                icon = Icons.Rounded.SkipNext,
+                                description = "Next",
+                                key = "player:next",
+                                slot = slot,
+                                coordinator = coordinator,
+                                size = 58,
+                                onClick = onNext
+                            )
+                            Spacer(Modifier.width(18.dp))
+                            PlayerRoundButton(
+                                icon = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                description = if (liked) "Убрать лайк" else "Поставить лайк",
+                                key = "player:like",
+                                slot = slot,
+                                coordinator = coordinator,
+                                size = 58,
+                                onClick = onToggleLike
+                            )
+                            if (showRepeatShuffle) {
+                                Spacer(Modifier.width(18.dp))
+                                PlayerRoundButton(
+                                    icon = if (repeatMode == RepeatMode.ONE) {
+                                        Icons.Rounded.RepeatOne
+                                    } else {
+                                        Icons.Rounded.Repeat
+                                    },
+                                    description = "Повтор: ${repeatMode.label}",
+                                    key = "player:repeat",
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    size = 58,
+                                    onClick = onCycleRepeat,
+                                    tint = if (repeatMode != RepeatMode.OFF) Yam.Accent else Color.White
+                                )
+                                Spacer(Modifier.width(18.dp))
+                                PlayerRoundButton(
+                                    icon = Icons.Rounded.Shuffle,
+                                    description = if (shuffleEnabled) "Перемешивание: вкл" else "Перемешивание: выкл",
+                                    key = "player:shuffle",
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    size = 58,
+                                    onClick = onToggleShuffle,
+                                    tint = if (shuffleEnabled) Yam.Accent else Color.White
+                                )
+                            }
+                            if (showWaveSettings) {
+                                Spacer(Modifier.width(18.dp))
+                                PlayerPillButton(
+                                    text = "Настройки волны",
+                                    key = "player:waveSettings",
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    onClick = onOpenWaveSettings
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 Column(Modifier.padding(horizontal = 40.dp)) {
@@ -152,126 +330,54 @@ fun PlayerOverlay(
                         fontSize = 14.sp
                     )
                 }
-            }
-            if (likeError != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = likeError,
-                    color = Yam.Love,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 40.dp)
-                )
-            }
-            if (notice != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = notice,
-                    color = Yam.Love,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 40.dp)
-                )
-            }
-            if (playerError != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = playerError,
-                    color = Yam.Love,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 40.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.padding(horizontal = 40.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PlayerRoundButton(
-                    icon = Icons.Rounded.SkipPrevious,
-                    description = "Previous",
-                    key = "player:prev",
-                    slot = slot,
-                    coordinator = coordinator,
-                    size = 64,
-                    onClick = onPrev
-                )
-                Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = 40.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     PlayerRoundButton(
-                        icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        description = "Play/Pause",
-                        key = AppSection.PLAYER.firstFocusKey,
+                        icon = Icons.Rounded.SkipPrevious,
+                        description = "Previous",
+                        key = "player:prev",
                         slot = slot,
                         coordinator = coordinator,
-                        size = 84,
-                        onClick = onTogglePlayPause
+                        size = 58,
+                        onClick = onPrev
                     )
-                    if (isBuffering) {
-                        CircularProgressIndicator(
-                            color = Yam.Accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(92.dp)
+                    Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                        PlayerRoundButton(
+                            icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            description = "Play/Pause",
+                            key = AppSection.PLAYER.firstFocusKey,
+                            slot = slot,
+                            coordinator = coordinator,
+                            size = 78,
+                            onClick = onTogglePlayPause,
+                            focusedScale = 1f
                         )
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = Yam.Accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(92.dp)
+                            )
+                        }
                     }
-                }
-                PlayerRoundButton(
-                    icon = Icons.Rounded.SkipNext,
-                    description = "Next",
-                    key = "player:next",
-                    slot = slot,
-                    coordinator = coordinator,
-                    size = 64,
-                    onClick = onNext
-                )
-                if (currentTrack != null) {
                     PlayerRoundButton(
-                        icon = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        description = if (liked) "Убрать лайк" else "Поставить лайк",
-                        key = "player:like",
+                        icon = Icons.Rounded.SkipNext,
+                        description = "Next",
+                        key = "player:next",
                         slot = slot,
                         coordinator = coordinator,
-                        size = 64,
-                        onClick = onToggleLike,
-                        tint = if (liked) Yam.Love else Yam.TextPrimary
-                    )
-                }
-                if (currentTrack != null && showRepeatShuffle) {
-                    PlayerRoundButton(
-                        icon = if (repeatMode == RepeatMode.ONE) {
-                            Icons.Rounded.RepeatOne
-                        } else {
-                            Icons.Rounded.Repeat
-                        },
-                        description = "Повтор: ${repeatMode.label}",
-                        key = "player:repeat",
-                        slot = slot,
-                        coordinator = coordinator,
-                        size = 64,
-                        onClick = onCycleRepeat,
-                        tint = if (repeatMode != RepeatMode.OFF) Yam.Accent else Yam.TextPrimary
-                    )
-                    PlayerRoundButton(
-                        icon = Icons.Rounded.Shuffle,
-                        description = if (shuffleEnabled) "Перемешивание: вкл" else "Перемешивание: выкл",
-                        key = "player:shuffle",
-                        slot = slot,
-                        coordinator = coordinator,
-                        size = 64,
-                        onClick = onToggleShuffle,
-                        tint = if (shuffleEnabled) Yam.Accent else Yam.TextPrimary
-                    )
-                }
-                if (showWaveSettings) {
-                    PlayerPillButton(
-                        text = "Настройки волны",
-                        key = "player:waveSettings",
-                        slot = slot,
-                        coordinator = coordinator,
-                        onClick = onOpenWaveSettings
+                        size = 58,
+                        onClick = onNext
                     )
                 }
             }
+
             if (hasQueue) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = "Очередь: ${tracksLabel(queue.size)}",
                     color = Yam.TextSecondary,
@@ -280,7 +386,7 @@ fun PlayerOverlay(
                     letterSpacing = 1.sp,
                     modifier = Modifier.padding(horizontal = 40.dp)
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 LazyRow(
                     state = queueState,
                     modifier = Modifier.fillMaxWidth().height(112.dp),
@@ -301,7 +407,7 @@ fun PlayerOverlay(
                     }
                 }
             } else {
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Back — закрыть плеер",
                     color = Yam.TextSecondary,
@@ -313,7 +419,26 @@ fun PlayerOverlay(
     }
 }
 
-/** Прогресс-бар и время трека: только индикатор, не фокусируется и не перематывает. */
+/** Обложка как в эталоне: AsyncImage с crossfade, заглушка — цвет поверхности. */
+@Composable
+private fun Cover(uri: String?, modifier: Modifier = Modifier) {
+    Box(modifier.background(Yam.SurfaceHigh)) {
+        if (uri != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(uri)
+                    .crossfade(true)
+                    .size(480)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/** Прогресс-бар и время трека как в эталоне; только индикатор, не фокусируется и не перематывает. */
 @Composable
 private fun ProgressIndicator(positionMs: Long, durationMs: Long) {
     Column(Modifier.fillMaxWidth()) {
@@ -331,21 +456,26 @@ private fun ProgressIndicator(positionMs: Long, durationMs: Long) {
         }
         Spacer(Modifier.height(4.dp))
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(4.dp))
+            modifier = Modifier.fillMaxWidth().height(30.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
             Box(
                 modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(4.dp))
+            )
+            Box(
+                modifier = Modifier
                     .fillMaxWidth(progressFraction(positionMs, durationMs))
-                    .height(6.dp)
-                    .background(Yam.Accent, RoundedCornerShape(4.dp))
+                    .height(4.dp)
+                    .background(Color.White, RoundedCornerShape(4.dp))
             )
         }
     }
 }
 
+/** Карточка ленты очереди как в эталоне: 190×108 dp, обложка 64 dp, название и исполнитель. */
 @Composable
 private fun QueueCard(
     track: Track,
@@ -381,25 +511,11 @@ private fun QueueCard(
             modifier = Modifier.fillMaxSize().padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Yam.Accent.copy(alpha = 0.30f), Yam.SurfaceHigh)
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = track.title.take(1),
-                    color = Yam.TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            Cover(
+                uri = track.coverUri,
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp))
+            )
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = track.title,
@@ -440,6 +556,7 @@ internal fun formatPlayerTime(ms: Long): String {
     }
 }
 
+/** Круглая кнопка как в эталоне: белая иконка, акцентная заливка в фокусе, масштаб 1.08. */
 @Composable
 private fun PlayerRoundButton(
     icon: ImageVector,
@@ -449,7 +566,8 @@ private fun PlayerRoundButton(
     coordinator: FocusCoordinator,
     size: Int,
     onClick: () -> Unit = {},
-    tint: Color = Yam.TextPrimary
+    tint: Color = Color.White,
+    focusedScale: Float = 1.08f
 ) {
     val shape = CircleShape
     Card(
@@ -462,7 +580,7 @@ private fun PlayerRoundButton(
             containerColor = Yam.Surface,
             focusedContainerColor = Yam.Accent
         ),
-        scale = CardDefaults.scale(focusedScale = 1.08f),
+        scale = CardDefaults.scale(focusedScale = focusedScale),
         border = CardDefaults.border(
             border = Border(
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
@@ -485,6 +603,7 @@ private fun PlayerRoundButton(
     }
 }
 
+/** Кнопка «Настройки волны» в стиле WaveChip эталона. */
 @Composable
 private fun PlayerPillButton(
     text: String,
@@ -493,11 +612,11 @@ private fun PlayerPillButton(
     coordinator: FocusCoordinator,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(22.dp)
     Card(
         onClick = onClick,
         modifier = Modifier
-            .height(56.dp)
+            .height(44.dp)
             .focusTarget(key = key, slot = slot, coordinator = coordinator),
         shape = CardDefaults.shape(shape),
         colors = CardDefaults.colors(
@@ -507,11 +626,11 @@ private fun PlayerPillButton(
         scale = CardDefaults.scale(focusedScale = 1.04f),
         border = CardDefaults.border(
             border = Border(
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
                 shape = shape
             ),
             focusedBorder = Border(
-                border = BorderStroke(3.dp, Yam.Accent),
+                border = BorderStroke(2.dp, Yam.Accent),
                 shape = shape
             )
         )
@@ -523,8 +642,12 @@ private fun PlayerPillButton(
             Text(
                 text = text,
                 color = Yam.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                maxLines = 1
             )
         }
     }

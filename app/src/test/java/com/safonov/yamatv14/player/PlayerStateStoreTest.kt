@@ -31,6 +31,25 @@ class PlayerStateStoreTest {
     }
 
     @Test
+    fun encodeDecode_keepsTrackCover() {
+        val withCover = track("1").copy(coverUri = "https://avatars.mds.yandex.net/get-music-content/1/%%/600x600")
+        val withoutCover = track("2")
+        val queue = listOf(withCover, withoutCover)
+        val saved = SavedPlayerState(
+            queue = queue,
+            originalQueue = queue,
+            index = 0,
+            positionMs = 0L,
+            repeatMode = RepeatMode.OFF,
+            shuffleEnabled = false,
+            kind = QueueKind.WAVE
+        )
+        val decoded = decodePlayerState(encodePlayerState(saved))
+        assertEquals(withCover.coverUri, decoded?.queue?.get(0)?.coverUri)
+        assertNull(decoded?.queue?.get(1)?.coverUri)
+    }
+
+    @Test
     fun decodePlayerState_invalidOrEmpty_returnsNull() {
         assertNull(decodePlayerState(null))
         assertNull(decodePlayerState(""))

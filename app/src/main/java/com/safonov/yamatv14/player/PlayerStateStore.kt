@@ -78,6 +78,7 @@ internal fun encodeTracks(tracks: List<Track>): JSONArray {
                 .put("title", track.title)
                 .put("artist", track.artist)
                 .put("durationMs", track.durationMs)
+                .apply { track.coverUri?.let { put("coverUri", it) } }
         )
     }
     return arr
@@ -93,7 +94,8 @@ internal fun decodeTracks(arr: JSONArray?): List<Track> {
             id = id,
             title = o.optString("title"),
             artist = o.optString("artist"),
-            durationMs = o.optLong("durationMs", 0L)
+            durationMs = o.optLong("durationMs", 0L),
+            coverUri = o.optString("coverUri").takeIf { it.isNotBlank() && it != "null" }
         )
     }
     return result

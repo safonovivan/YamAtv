@@ -3,6 +3,7 @@ package com.safonov.yamatv14.player
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -412,6 +413,7 @@ class PlayerController(
                 MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
+                    .apply { track.coverUri?.let { setArtworkUri(it.toUri()) } }
                     .build()
             )
             .build()

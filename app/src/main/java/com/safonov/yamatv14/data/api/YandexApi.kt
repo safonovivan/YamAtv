@@ -362,11 +362,16 @@ class YandexApi(
         val artists = item.optJSONArray("artists")?.objects()
             ?.mapNotNull { it.optString("name").takeIf { name -> name.isNotBlank() } }
             .orEmpty()
+        val album = item.optJSONArray("albums")?.objects()?.firstOrNull()
+        val cover = item.strOrNull("coverUri")
+            ?: album?.strOrNull("coverUri")
+            ?: album?.optJSONObject("cover")?.strOrNull("uri")
         return Track(
             id = id,
             title = title ?: "Без названия",
             artist = artists.joinToString(", ").ifBlank { "Неизвестный исполнитель" },
-            durationMs = item.optLong("durationMs", 0L)
+            durationMs = item.optLong("durationMs", 0L),
+            coverUri = coverUrl(cover)
         )
     }
 
@@ -378,12 +383,14 @@ class YandexApi(
             ?.mapNotNull { it.optString("name").takeIf { name -> name.isNotBlank() } }
             .orEmpty()
         val year = if (item.has("year") && !item.isNull("year")) item.optInt("year") else null
+        val cover = item.strOrNull("coverUri") ?: item.optJSONObject("cover")?.strOrNull("uri")
         return Album(
             id = id,
             title = title,
             artist = artists.joinToString(", ").ifBlank { "Неизвестный исполнитель" },
             year = year,
-            trackCount = item.optInt("trackCount", 0)
+            trackCount = item.optInt("trackCount", 0),
+            coverUri = coverUrl(cover)
         )
     }
 
@@ -397,13 +404,27 @@ class YandexApi(
         } else {
             item.optLong("uid", 0L)
         }
+        val cover = item.strOrNull("coverUri")
+            ?: item.optJSONObject("cover")?.strOrNull("uri")
+            ?: item.strOrNull("ogImage")
         return Playlist(
             ownerUid = ownerUid,
             kind = kind,
             title = title,
-            trackCount = item.optInt("trackCount", 0)
+            trackCount = item.optInt("trackCount", 0),
+            coverUri = coverUrl(cover)
         )
     }
+
+    /** Ссылка на обложку: пусто → null, `%%` → 600x600, без схемы → https://. */
+    private fun coverUrl(uri: String?): String? {
+        val value = uri?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val sized = value.replace("%%", "600x600")
+        return if (sized.startsWith("http")) sized else "https://$sized"
+    }
+
+    private fun JSONObject.strOrNull(key: String): String? =
+        optString(key).takeIf { it.isNotBlank() && it != "null" }
 
     private fun JSONArray.objects(): List<JSONObject> =
         (0 until length()).mapNotNull { optJSONObject(it) }

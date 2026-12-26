@@ -280,6 +280,67 @@ class YandexApiParsingTest {
     }
 
     @Test
+    fun searchTracks_parsesTrackCoverFromCoverUriAndAlbums() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":{"tracks":{"results":[
+                    {"id":"1","title":"Прямая обложка","coverUri":"avatars.mds.yandex.net/get-music-content/1/a/%%"},
+                    {"id":"2","title":"Из альбома","albums":[{"coverUri":"avatars.mds.yandex.net/get-music-content/2/b/%%"}]},
+                    {"id":"3","title":"Из cover.uri","albums":[{"cover":{"uri":"https://avatars.mds.yandex.net/get-music-content/3/c/%%"}}]},
+                    {"id":"4","title":"Без обложки"}
+                ]}}}"""
+            )
+        )
+        val tracks = api().searchTracks("token", "обложка")
+        assertEquals(
+            "https://avatars.mds.yandex.net/get-music-content/1/a/600x600",
+            tracks[0].coverUri
+        )
+        assertEquals(
+            "https://avatars.mds.yandex.net/get-music-content/2/b/600x600",
+            tracks[1].coverUri
+        )
+        assertEquals(
+            "https://avatars.mds.yandex.net/get-music-content/3/c/600x600",
+            tracks[2].coverUri
+        )
+        assertEquals(null, tracks[3].coverUri)
+    }
+
+    @Test
+    fun newReleaseAlbums_parsesAlbumCover() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"newReleases":["100","200"]}}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":[
+                    {"id":"100","title":"Альбом 1","artists":[{"name":"А1"}],"coverUri":"avatars.mds.yandex.net/a/%%"},
+                    {"id":"200","title":"Альбом 2","artists":[{"name":"А2"}],"cover":{"uri":"avatars.mds.yandex.net/b/600x600"}}
+                ]}"""
+            )
+        )
+        val albums = api().newReleaseAlbums("token")
+        assertEquals("https://avatars.mds.yandex.net/a/600x600", albums[0].coverUri)
+        assertEquals("https://avatars.mds.yandex.net/b/600x600", albums[1].coverUri)
+    }
+
+    @Test
+    fun userPlaylists_parsesPlaylistCoverFromOgImageAndCover() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":[
+                    {"title":"С ogImage","kind":3,"uid":42,"ogImage":"avatars.mds.yandex.net/p/%%"},
+                    {"title":"С cover.uri","kind":5,"owner":{"uid":42},"cover":{"uri":"avatars.mds.yandex.net/q/%%"}},
+                    {"title":"Без обложки","kind":7,"owner":{"uid":42}}
+                ]}"""
+            )
+        )
+        val playlists = api().userPlaylists("token", 42)
+        assertEquals("https://avatars.mds.yandex.net/p/600x600", playlists[0].coverUri)
+        assertEquals("https://avatars.mds.yandex.net/q/600x600", playlists[1].coverUri)
+        assertEquals(null, playlists[2].coverUri)
+    }
+
+    @Test
     fun searchTracks_serverError_throwsApiException() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(503).setBody("oops"))
         var failed = false

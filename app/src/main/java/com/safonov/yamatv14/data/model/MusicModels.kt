@@ -4,14 +4,16 @@ data class Track(
     val id: String,
     val title: String,
     val artist: String,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val coverUri: String? = null
 )
 
 data class Playlist(
     val ownerUid: Long,
     val kind: Int,
     val title: String,
-    val trackCount: Int = 0
+    val trackCount: Int = 0,
+    val coverUri: String? = null
 )
 
 data class Album(
@@ -19,7 +21,8 @@ data class Album(
     val title: String,
     val artist: String,
     val year: Int? = null,
-    val trackCount: Int = 0
+    val trackCount: Int = 0,
+    val coverUri: String? = null
 )
 
 data class Genre(val id: String, val title: String)

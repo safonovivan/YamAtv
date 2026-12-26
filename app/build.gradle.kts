@@ -44,8 +44,8 @@ android {
         applicationId = "com.safonov.yamatv14"
         minSdk = 29
         targetSdk = 34
-        versionCode = 100
-        versionName = "0.4.40"
+        versionCode = 101
+        versionName = "0.4.41"
     }
 
     signingConfigs {
@@ -114,6 +114,7 @@ dependencies {
 
     implementation(libs.okhttp)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
