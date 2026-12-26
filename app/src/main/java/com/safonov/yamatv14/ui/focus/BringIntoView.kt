@@ -44,7 +44,24 @@ class VerticalBringIntoViewSpec(
             val distance = distanceToTop()
             if (distance > 1f) return -distance
         }
+        distanceToRowTitle(offset)?.let { return it }
         return marginScrollDistance(offset, size, containerSize, marginPx)
+    }
+
+    /**
+     * Полоса Главной — один элемент списка «заголовок + лента», а bring-into-view фокуса
+     * целится в прямоугольник самой карточки: при движении вверх заголовок полосы
+     * остаётся над верхним краем экрана. Если сфокусированная карточка лежит внутри такого
+     * элемента и его начало ушло выше отступа marginPx, поднимаем список к началу элемента —
+     * заголовок полосы снова виден (тем же spring-скроллом, без отдельной анимации).
+     */
+    private fun distanceToRowTitle(childOffset: Float): Float? {
+        val state = listState ?: return null
+        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+            val top = info.offset.toFloat()
+            childOffset >= top && childOffset < top + info.size
+        } ?: return null
+        return rowTitleScrollDistance(item.offset.toFloat(), marginPx, isTopBlock = item.index == 0)
     }
 
     private fun distanceToTop(): Float {
@@ -91,6 +108,17 @@ class RowAnchorBringIntoViewSpec(
         offset > anchorPx -> offset - anchorPx
         else -> 0f
     }
+}
+
+/**
+ * Дистанция скролла, чтобы показать заголовок полосы (верх элемента списка) при фокусе
+ * на её карточке: отрицательная — поднять список к началу элемента; null — не нужно
+ * (элемент и так ниже отступа или это верхний блок Главной, им управляют topKeys).
+ */
+internal fun rowTitleScrollDistance(itemOffset: Float, marginPx: Float, isTopBlock: Boolean): Float? {
+    if (isTopBlock) return null
+    val distance = itemOffset - marginPx
+    return if (distance < -1f) distance else null
 }
 
 private fun marginScrollDistance(
