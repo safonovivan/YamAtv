@@ -14,8 +14,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -31,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.safonov.yamatv14.AppContainer
 import com.safonov.yamatv14.YamAtvApp
 import com.safonov.yamatv14.data.api.UnauthorizedException
@@ -53,11 +56,15 @@ import com.safonov.yamatv14.ui.screens.DetailScreen
 import com.safonov.yamatv14.ui.screens.HomeScreen
 import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
+import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
 import com.safonov.yamatv14.ui.screens.buildHomeRows
 import com.safonov.yamatv14.ui.screens.detailTopKey
 import com.safonov.yamatv14.ui.screens.detailTrackKey
 import com.safonov.yamatv14.ui.theme.Yam
+
+/** За сколько треков до конца очереди Волны догружается следующая порция. */
+private const val WAVE_PRELOAD_THRESHOLD = 2
 
 @Composable
 fun AppRoot() {
@@ -168,8 +175,18 @@ private fun AuthorizedRoot(
     var playerOrigin by rememberSaveable { mutableStateOf<String?>(null) }
     var detailKey by remember { mutableStateOf<String?>(null) }
     var detailOrigin by remember { mutableStateOf<String?>(null) }
-    var currentTrack by remember { mutableStateOf<Track?>(null) }
-    var queueSize by remember { mutableStateOf(0) }
+    var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var queueIndex by remember { mutableIntStateOf(0) }
+    var queueIsWave by remember { mutableStateOf(false) }
+    var waveLoading by remember { mutableStateOf(false) }
+    var waveLoadingMore by remember { mutableStateOf(false) }
+    var waveError by remember { mutableStateOf<String?>(null) }
+    var waveNotice by remember { mutableStateOf<String?>(null) }
+    var waveSettingsOpen by remember { mutableStateOf(false) }
+    val currentTrack = queue.getOrNull(queueIndex)
+    val queueSize = queue.size
+    val repository = container.repository
+    val scope = rememberCoroutineScope()
     val stateHolder = rememberSaveableStateHolder()
 
     val nestedSection = nestedPage?.let { id -> AppSection.entries.firstOrNull { it.id == id } }
@@ -219,13 +236,110 @@ private fun AuthorizedRoot(
             val immediate = coordinator.focusNow(origin)
             playerOpen = false
             playerOrigin = null
+            waveSettingsOpen = false
             if (!immediate) coordinator.request(origin)
         }
 
         fun openTrack(track: Track, tracks: List<Track>, originKey: String) {
-            currentTrack = track
-            queueSize = tracks.size
+            val list = if (tracks.isEmpty()) listOf(track) else tracks
+            val index = list.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
+            queue = list
+            queueIndex = index
+            queueIsWave = false
+            waveNotice = null
+            waveSettingsOpen = false
             openPlayer(originKey)
+        }
+
+        fun closeWaveSettings() {
+            waveSettingsOpen = false
+            val immediate = coordinator.focusNow("player:waveSettings")
+            if (!immediate) coordinator.request("player:waveSettings")
+        }
+
+        fun preloadWaveIfNeeded() {
+            if (!queueIsWave || waveLoadingMore) return
+            if (queue.lastIndex - queueIndex > WAVE_PRELOAD_THRESHOLD) return
+            waveLoadingMore = true
+            scope.launch {
+                val result = runCatching { repository.waveMore() }
+                waveLoadingMore = false
+                result.onSuccess { fresh ->
+                    if (fresh.isNotEmpty()) {
+                        queue = queue + fresh
+                        waveNotice = null
+                    }
+                }.onFailure { error ->
+                    waveNotice = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось догрузить Волну"
+                }
+            }
+        }
+
+        fun startWave() {
+            if (waveLoading) return
+            waveLoading = true
+            waveError = null
+            scope.launch {
+                val result = runCatching { repository.waveQueue() }
+                waveLoading = false
+                result.onSuccess { tracks ->
+                    if (tracks.isEmpty()) {
+                        waveError = "Не удалось получить треки Волны. Попробуйте ещё раз."
+                    } else {
+                        queue = tracks
+                        queueIndex = 0
+                        queueIsWave = true
+                        waveNotice = null
+                        waveSettingsOpen = false
+                        openPlayer(AppSection.HOME.firstFocusKey)
+                    }
+                }.onFailure { error ->
+                    waveError = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось запустить Волну. Попробуйте ещё раз."
+                }
+            }
+        }
+
+        fun playerPrev() {
+            waveNotice = null
+            if (queueIndex > 0) queueIndex -= 1
+        }
+
+        fun playerNext() {
+            if (queue.isEmpty()) return
+            val current = queue.getOrNull(queueIndex) ?: return
+            waveNotice = null
+            if (queueIsWave) {
+                scope.launch {
+                    runCatching { repository.waveSkip(current.id) }.onFailure { error ->
+                        waveNotice = error.message?.takeIf { it.isNotBlank() }
+                            ?: "Не удалось отправить пропуск"
+                    }
+                }
+            }
+            when {
+                queueIndex < queue.lastIndex -> {
+                    queueIndex += 1
+                    preloadWaveIfNeeded()
+                }
+                queueIsWave && !waveLoadingMore -> {
+                    waveLoadingMore = true
+                    scope.launch {
+                        val result = runCatching { repository.waveMore() }
+                        waveLoadingMore = false
+                        result.onSuccess { fresh ->
+                            if (fresh.isNotEmpty()) {
+                                queue = queue + fresh
+                                queueIndex = (queueIndex + 1).coerceAtMost(queue.lastIndex)
+                            }
+                        }.onFailure { error ->
+                            waveNotice = error.message?.takeIf { it.isNotBlank() }
+                                ?: "Не удалось догрузить Волну"
+                        }
+                    }
+                }
+            }
         }
 
         fun closeDetail() {
@@ -357,6 +471,7 @@ private fun AuthorizedRoot(
         BackHandler(enabled = true) {
             val current = coordinator.currentKey
             when {
+                waveSettingsOpen -> closeWaveSettings()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
                 nestedPage != null || allRowId != null || section != AppSection.HOME -> goHomeByBack()
@@ -370,15 +485,24 @@ private fun AuthorizedRoot(
                 .fillMaxSize()
                 .background(Yam.Background)
                 .onPreviewKeyEvent { event ->
-                    handleDpad(
-                        event,
-                        section,
-                        contentId,
-                        contentFirstKey,
-                        coordinator,
-                        playerOpen,
-                        currentTrack != null
-                    )
+                    if (waveSettingsOpen) {
+                        false
+                    } else {
+                        val overlayLastKey = when {
+                            currentTrack == null -> "player:next"
+                            queueIsWave -> "player:waveSettings"
+                            else -> "player:like"
+                        }
+                        handleDpad(
+                            event,
+                            section,
+                            contentId,
+                            contentFirstKey,
+                            coordinator,
+                            playerOpen,
+                            overlayLastKey
+                        )
+                    }
                 }
         ) {
             Row(Modifier.fillMaxSize()) {
@@ -413,9 +537,10 @@ private fun AuthorizedRoot(
                                 accountError = accountError,
                                 rows = homeRows,
                                 waveTuning = homeState.waveTuning,
-                                tuningError = tuningError,
+                                waveLoading = waveLoading,
+                                waveError = waveError,
                                 homeError = homeState.error,
-                                onTuningChange = homeViewModel::setTuning,
+                                onStartWave = { startWave() },
                                 onOpenGenres = { origin -> openNested(AppSection.GENRES, origin) },
                                 onOpenAll = { rowId, origin ->
                                     val row = homeRows.firstOrNull { it.id == rowId }
@@ -456,11 +581,24 @@ private fun AuthorizedRoot(
                         homeState.likedTracks.any { it.id == track.id }
                     } ?: false,
                     likeError = likeError,
+                    notice = waveNotice,
+                    showWaveSettings = queueIsWave && currentTrack != null,
                     onToggleLike = {
                         currentTrack?.let { track ->
                             homeViewModel.toggleLike(account?.uid ?: 0L, track)
                         }
-                    }
+                    },
+                    onPrev = { playerPrev() },
+                    onNext = { playerNext() },
+                    onOpenWaveSettings = { waveSettingsOpen = true }
+                )
+            }
+            if (playerOpen && waveSettingsOpen) {
+                WaveTuningDialog(
+                    tuning = homeState.waveTuning,
+                    error = tuningError,
+                    coordinator = coordinator,
+                    onTuningChange = homeViewModel::setTuning
                 )
             }
         }
@@ -481,7 +619,7 @@ private fun handleDpad(
     contentFirstKey: String,
     coordinator: FocusCoordinator,
     overlayOpen: Boolean,
-    likeButtonVisible: Boolean
+    overlayLastKey: String
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val current = coordinator.currentKey ?: return false
@@ -489,8 +627,7 @@ private fun handleDpad(
         return when {
             event.key == Key.DirectionUp || event.key == Key.DirectionDown -> true
             event.key == Key.DirectionLeft && current == "player:prev" -> true
-            event.key == Key.DirectionRight &&
-                current == (if (likeButtonVisible) "player:like" else "player:next") -> true
+            event.key == Key.DirectionRight && current == overlayLastKey -> true
             else -> false
         }
     }

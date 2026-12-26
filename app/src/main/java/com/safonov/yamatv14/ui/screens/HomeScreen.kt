@@ -2,7 +2,6 @@
 
 package com.safonov.yamatv14.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +20,7 @@ import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -110,9 +106,10 @@ fun HomeScreen(
     accountError: String?,
     rows: List<DemoRowData>,
     waveTuning: WaveTuning,
-    tuningError: String?,
+    waveLoading: Boolean,
+    waveError: String?,
     homeError: String?,
-    onTuningChange: (WaveTuning) -> Unit,
+    onStartWave: () -> Unit,
     onOpenGenres: (originKey: String) -> Unit,
     onOpenAll: (rowId: String, originKey: String) -> Unit,
     onOpenItem: (rowId: String, item: DemoItem, originKey: String) -> Unit
@@ -128,14 +125,6 @@ fun HomeScreen(
             listState = listState
         )
     }
-    var waveDialogOpen by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = waveDialogOpen) {
-        waveDialogOpen = false
-        val immediate = coordinator.focusNow(AppSection.HOME.firstFocusKey)
-        if (!immediate) coordinator.request(AppSection.HOME.firstFocusKey)
-    }
-
     val headerSubtitle = when {
         account != null -> "${account.login} · ${
             when {
@@ -147,8 +136,11 @@ fun HomeScreen(
         accountError != null -> accountError
         else -> "Данные аккаунта загружаются…"
     }
-    val waveSubtitle = waveTuning.summary?.let { "Настройки: $it" }
-        ?: "Персональный поток по выбранным настройкам"
+    val waveSubtitle = when {
+        waveLoading -> "Загружаем Волну…"
+        waveTuning.summary != null -> "Настройки: ${waveTuning.summary}"
+        else -> "Персональный поток по выбранным настройкам"
+    }
 
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides bringSpec) {
@@ -189,7 +181,7 @@ fun HomeScreen(
                                 title = "Моя волна",
                                 subtitle = waveSubtitle,
                                 icon = Icons.Rounded.Waves,
-                                onClick = { waveDialogOpen = true },
+                                onClick = onStartWave,
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusTarget(
@@ -213,6 +205,14 @@ fun HomeScreen(
                                     )
                             )
                         }
+                        if (waveError != null) {
+                            Text(
+                                text = waveError,
+                                color = Yam.Love,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = RowPadding)
+                            )
+                        }
                     }
                 }
 
@@ -230,14 +230,6 @@ fun HomeScreen(
                     )
                 }
             }
-        }
-        if (waveDialogOpen) {
-            WaveTuningDialog(
-                tuning = waveTuning,
-                error = tuningError,
-                coordinator = coordinator,
-                onTuningChange = onTuningChange
-            )
         }
     }
 }

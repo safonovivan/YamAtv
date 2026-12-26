@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -45,7 +48,12 @@ fun PlayerOverlay(
     queueSize: Int = 0,
     liked: Boolean = false,
     likeError: String? = null,
-    onToggleLike: () -> Unit = {}
+    notice: String? = null,
+    showWaveSettings: Boolean = false,
+    onToggleLike: () -> Unit = {},
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onOpenWaveSettings: () -> Unit = {}
 ) {
     val slot = "overlay:player"
 
@@ -95,6 +103,14 @@ fun PlayerOverlay(
                     fontSize = 13.sp
                 )
             }
+            if (notice != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = notice,
+                    color = Yam.Love,
+                    fontSize = 13.sp
+                )
+            }
             Spacer(Modifier.height(28.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -106,7 +122,8 @@ fun PlayerOverlay(
                     key = "player:prev",
                     slot = slot,
                     coordinator = coordinator,
-                    size = 64
+                    size = 64,
+                    onClick = onPrev
                 )
                 PlayerRoundButton(
                     icon = Icons.Rounded.PlayArrow,
@@ -122,7 +139,8 @@ fun PlayerOverlay(
                     key = "player:next",
                     slot = slot,
                     coordinator = coordinator,
-                    size = 64
+                    size = 64,
+                    onClick = onNext
                 )
                 if (currentTrack != null) {
                     PlayerRoundButton(
@@ -134,6 +152,15 @@ fun PlayerOverlay(
                         size = 64,
                         onClick = onToggleLike,
                         tint = if (liked) Yam.Love else Yam.TextPrimary
+                    )
+                }
+                if (showWaveSettings) {
+                    PlayerPillButton(
+                        text = "Настройки волны",
+                        key = "player:waveSettings",
+                        slot = slot,
+                        coordinator = coordinator,
+                        onClick = onOpenWaveSettings
                     )
                 }
             }
@@ -187,6 +214,51 @@ private fun PlayerRoundButton(
                 contentDescription = description,
                 tint = tint,
                 modifier = Modifier.size((size * 0.42f).dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerPillButton(
+    text: String,
+    key: String,
+    slot: String,
+    coordinator: FocusCoordinator,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .height(56.dp)
+            .focusTarget(key = key, slot = slot, coordinator = coordinator),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = Yam.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
             )
         }
     }

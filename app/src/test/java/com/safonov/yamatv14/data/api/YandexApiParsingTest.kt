@@ -381,4 +381,57 @@ class YandexApiParsingTest {
         val body = JSONObject(request.body.readUtf8())
         assertEquals("2", body.getJSONArray("queue").getString(0))
     }
+
+    @Test
+    fun waveTracks_parsesSequenceAndBatchId() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":{
+                    "batchId":"batch-w-1",
+                    "sequence":[
+                        {"track":{"id":"11","title":"Волна 1","artists":[{"name":"А1"}]}},
+                        {"track":{"id":"12","title":"Волна 2","artists":[{"name":"А2"}]}}
+                    ]
+                }}"""
+            )
+        )
+        val batch = api().waveTracks("token")
+        assertEquals("batch-w-1", batch.batchId)
+        assertEquals(listOf("11", "12"), batch.tracks.map { it.id })
+        assertEquals(listOf("Волна 1", "Волна 2"), batch.tracks.map { it.title })
+        assertEquals("/rotor/station/user:onyourwave/tracks?settings2=true", server.takeRequest().path)
+    }
+
+    @Test
+    fun waveTracks_withQueueParam_encodesTrackId() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"batchId":"batch-w-2","sequence":[]}}"""))
+        val batch = api().waveTracks("token", queueTrackId = "trk 1")
+        assertTrue(batch.tracks.isEmpty())
+        assertEquals("batch-w-2", batch.batchId)
+        assertEquals(
+            "/rotor/station/user:onyourwave/tracks?settings2=true&queue=trk+1",
+            server.takeRequest().path
+        )
+    }
+
+    @Test
+    fun waveFeedback_postsSkipJsonAndBatchId() = runBlocking {
+        server.enqueue(MockResponse().setBody("\"ok\""))
+        api().waveFeedback(
+            token = "token",
+            batchId = "batch-w-1",
+            trackId = "11",
+            type = "skip",
+            timestamp = "2026-12-26T10:00:00+05:00",
+            totalPlayedSeconds = 0.1
+        )
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/rotor/station/user:onyourwave/feedback?batch-id=batch-w-1", request.path)
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals("skip", body.getString("type"))
+        assertEquals("11", body.getString("trackId"))
+        assertEquals("2026-12-26T10:00:00+05:00", body.getString("timestamp"))
+        assertEquals(0.1, body.getDouble("totalPlayedSeconds"), 0.0001)
+    }
 }

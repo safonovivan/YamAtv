@@ -2,6 +2,7 @@ package com.safonov.yamatv14.data.repo
 
 import com.safonov.yamatv14.data.api.ApiException
 import com.safonov.yamatv14.data.api.GenreSession
+import com.safonov.yamatv14.data.api.WaveBatch
 import com.safonov.yamatv14.data.api.YandexApi
 import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.model.Album
@@ -18,10 +19,53 @@ class MusicRepository(
     /** Кэш ротор-сессий жанров на сеанс: id сессии и стартовый трек для запроса продолжений. */
     private val genreFlows = mutableMapOf<String, GenreFlow>()
 
+    /** Состояние Волны на сеанс: виденные треки, batchId их порций, последний batchId. */
+    private val waveSeen = linkedSetOf<String>()
+    private val waveTrackBatches = mutableMapOf<String, String?>()
+    private var waveBatchId: String? = null
+
     suspend fun waveInfo(): WaveTuning = api.waveInfo(requireToken())
 
     suspend fun setWaveTuning(tuning: WaveTuning) {
         api.setWaveTuning(requireToken(), tuning)
+    }
+
+    /**
+     * Старт Волны: порции `GET /rotor/station/user:onyourwave/tracks?settings2=true`
+     * до [WAVE_QUEUE_TARGET] треков (не более [WAVE_QUEUE_MAX_BATCHES] запросов), дедуп по id.
+     * Пустой ответ — ошибка, без подмены поиском.
+     */
+    suspend fun waveQueue(): List<Track> {
+        val token = requireToken()
+        waveSeen.clear()
+        waveTrackBatches.clear()
+        waveBatchId = null
+        val (tracks, batches) = loadWaveQueue(fetchBatch = { api.waveTracks(token) })
+        tracks.forEach { waveSeen.add(it.id) }
+        waveTrackBatches.putAll(batches)
+        waveBatchId = batches.values.lastOrNull { it != null }
+        return tracks
+    }
+
+    /** Следующая порция Волны для бесконечной подгрузки: только новые треки (дедуп по id). */
+    suspend fun waveMore(): List<Track> {
+        val token = requireToken()
+        val batch = api.waveTracks(token)
+        val fresh = mergeWaveBatch(batch, waveSeen, waveTrackBatches)
+        if (batch.batchId != null) waveBatchId = batch.batchId
+        return fresh
+    }
+
+    /** Пропуск трека Волны: feedback `skip` с batchId его порции (если он известен). */
+    suspend fun waveSkip(trackId: String) {
+        if (trackId.isBlank()) return
+        api.waveFeedback(
+            token = requireToken(),
+            batchId = waveTrackBatches[trackId] ?: waveBatchId,
+            trackId = trackId,
+            type = "skip",
+            totalPlayedSeconds = 0.1
+        )
     }
 
     suspend fun likedTracks(uid: Long): List<Track> =
@@ -142,4 +186,58 @@ internal suspend fun buildGenreQueue(
     if (collected.isEmpty()) throw ApiException("Не удалось запустить поток жанра.")
     val flow = if (sessionId != null && initialAnchor != null) GenreFlow(sessionId, initialAnchor) else null
     return collected.values.toList() to flow
+}
+
+internal const val WAVE_QUEUE_TARGET = 15
+internal const val WAVE_QUEUE_MAX_BATCHES = 3
+
+/** Добавляет треки порции [batch] к «виденным»: возвращает только новые, дубли отбрасывает. */
+internal fun mergeWaveBatch(
+    batch: WaveBatch,
+    seen: MutableSet<String>,
+    batchByTrack: MutableMap<String, String?>
+): List<Track> {
+    val fresh = mutableListOf<Track>()
+    for (track in batch.tracks) {
+        batchByTrack[track.id] = batch.batchId
+        if (seen.add(track.id)) fresh.add(track)
+    }
+    return fresh
+}
+
+/**
+ * Старт Волны без сети: до [maxBatches] порций [fetchBatch], пока не набрано [target] треков;
+ * дубли по id отбрасываются. Пустая порция или порция без новых треков останавливает добор.
+ */
+internal suspend fun buildWaveQueue(
+    fetchBatch: suspend () -> WaveBatch,
+    target: Int = WAVE_QUEUE_TARGET,
+    maxBatches: Int = WAVE_QUEUE_MAX_BATCHES
+): Pair<List<Track>, Map<String, String?>> {
+    val collected = LinkedHashMap<String, Track>()
+    val batches = mutableMapOf<String, String?>()
+    val seen = linkedSetOf<String>()
+    var requests = 0
+    while (collected.size < target && requests < maxBatches) {
+        requests += 1
+        val batch = fetchBatch()
+        if (batch.tracks.isEmpty()) break
+        val fresh = mergeWaveBatch(batch, seen, batches)
+        fresh.forEach { collected[it.id] = it }
+        if (fresh.isEmpty()) break
+    }
+    return collected.values.toList() to batches
+}
+
+/** Загрузка стартовой очереди Волны: пустой результат — ошибка (поиск не подменяет). */
+internal suspend fun loadWaveQueue(
+    fetchBatch: suspend () -> WaveBatch,
+    target: Int = WAVE_QUEUE_TARGET,
+    maxBatches: Int = WAVE_QUEUE_MAX_BATCHES
+): Pair<List<Track>, Map<String, String?>> {
+    val result = buildWaveQueue(fetchBatch, target, maxBatches)
+    if (result.first.isEmpty()) {
+        throw ApiException("Не удалось получить треки Волны. Попробуйте ещё раз.")
+    }
+    return result
 }

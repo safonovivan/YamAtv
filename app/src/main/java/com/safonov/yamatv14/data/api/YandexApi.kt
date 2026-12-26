@@ -13,9 +13,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 /** Результат создания ротор-сессии жанра: стартовая последовательность треков и id сессии. */
 data class GenreSession(val tracks: List<Track>, val sessionId: String?)
+
+/** Результат порции Волны: треки последовательности и batchId для фидбека станции. */
+data class WaveBatch(val tracks: List<Track>, val batchId: String?)
 
 /**
  * API-клиент Яндекс Музыки: статус аккаунта, Волна, лайкнутые треки, плейлисты,
@@ -68,6 +73,51 @@ class YandexApi(
                 .build()
         )
     }
+
+    /**
+     * Треки Волны: GET /rotor/station/user:onyourwave/tracks?settings2=true
+     * -> result.sequence[].track + result.batchId (нужен для фидбека станции).
+     * [queueTrackId] — id трека для продолжения цепочки (необязателен).
+     */
+    suspend fun waveTracks(token: String, queueTrackId: String? = null): WaveBatch {
+        val queuePart = queueTrackId?.takeIf { it.isNotBlank() }
+            ?.let { "&queue=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val root = parseObject(
+            network.get("/rotor/station/user:onyourwave/tracks?settings2=true$queuePart", token)
+        )
+        val result = root.optJSONObject("result")
+        val batchId = result?.optString("batchId")?.takeIf { it.isNotBlank() }
+        return WaveBatch(parseSequence(root), batchId)
+    }
+
+    /**
+     * Фидбек станции Волна: POST /rotor/station/user:onyourwave/feedback?batch-id=...
+     * Тело: {"type":"skip","timestamp":"...","trackId":"...","totalPlayedSeconds":0.1}.
+     */
+    suspend fun waveFeedback(
+        token: String,
+        batchId: String?,
+        trackId: String,
+        type: String = "skip",
+        timestamp: String = feedbackTimestamp(),
+        totalPlayedSeconds: Double = 0.1
+    ) {
+        val batchPart = batchId?.takeIf { it.isNotBlank() }
+            ?.let { "?batch-id=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val body = JSONObject()
+            .put("type", type)
+            .put("timestamp", timestamp)
+            .put("trackId", trackId)
+            .put("totalPlayedSeconds", totalPlayedSeconds)
+        network.execute(
+            network.newRequest("/rotor/station/user:onyourwave/feedback$batchPart", token)
+                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    private fun feedbackTimestamp(): String =
+        OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
 
     suspend fun userPlaylists(token: String, uid: Long): List<Playlist> {
         val root = parseObject(network.get("/users/$uid/playlists/list", token))

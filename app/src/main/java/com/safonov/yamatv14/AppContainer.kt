@@ -14,5 +14,5 @@ class AppContainer(context: Context) {
     val api = YandexApi()
     val searchHistory = SearchHistoryStore(context.applicationContext)
     val updates = UpdateRepository()
-    val repository: MusicRepository get() = MusicRepository(api, authStore)
+    val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
 }
