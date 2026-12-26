@@ -1,0 +1,22 @@
+# Gradle и сборка
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Локальные настройки и секреты подписи
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+*.hprof
+
+# Локальные материалы (не публикуются в git)
+dist/
+artifacts/
+docs/
+СТАРТ-НОВОГО-ЧАТА.md

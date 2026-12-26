@@ -1,0 +1,256 @@
+@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+
+package com.safonov.yamatv14.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import com.safonov.yamatv14.data.model.WaveDiversity
+import com.safonov.yamatv14.data.model.WaveLanguage
+import com.safonov.yamatv14.data.model.WaveMood
+import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import com.safonov.yamatv14.ui.focus.focusTarget
+import com.safonov.yamatv14.ui.theme.Yam
+
+private const val SLOT_WAVE_DIALOG = "overlay:wave"
+
+private fun optionKey(group: String, wire: String): String = "wave:$group:$wire"
+
+@Composable
+fun WaveTuningDialog(
+    tuning: WaveTuning,
+    error: String?,
+    coordinator: FocusCoordinator,
+    onTuningChange: (WaveTuning) -> Unit
+) {
+    val rows = remember {
+        listOf(
+            WaveDiversity.entries.map { optionKey("diversity", it.wire) },
+            WaveMood.entries.map { optionKey("mood", it.wire) },
+            WaveLanguage.entries.map { optionKey("language", it.wire) }
+        )
+    }
+    val initialKey = remember { optionKey("diversity", tuning.diversity.wire) }
+    LaunchedEffect(Unit) { coordinator.request(initialKey) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .onPreviewKeyEvent { event -> handleWaveDpad(event, coordinator, rows) },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(1180.dp)
+                .background(Yam.Surface, RoundedCornerShape(18.dp))
+                .padding(horizontal = 32.dp, vertical = 26.dp)
+        ) {
+            Text(
+                text = "Настройки Волны",
+                color = Yam.TextPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Выбор сохраняется сразу. Back — закрыть.",
+                color = Yam.TextSecondary,
+                fontSize = 14.sp
+            )
+            if (error != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(text = error, color = Yam.Love, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(18.dp))
+            TuningRow(
+                title = "Разнообразие",
+                group = "diversity",
+                options = WaveDiversity.entries,
+                selected = tuning.diversity,
+                wireOf = { it.wire },
+                labelOf = { it.label },
+                coordinator = coordinator,
+                onSelect = { onTuningChange(tuning.copy(diversity = it)) }
+            )
+            Spacer(Modifier.height(14.dp))
+            TuningRow(
+                title = "Настроение",
+                group = "mood",
+                options = WaveMood.entries,
+                selected = tuning.mood,
+                wireOf = { it.wire },
+                labelOf = { it.label },
+                coordinator = coordinator,
+                onSelect = { onTuningChange(tuning.copy(mood = it)) }
+            )
+            Spacer(Modifier.height(14.dp))
+            TuningRow(
+                title = "Язык",
+                group = "language",
+                options = WaveLanguage.entries,
+                selected = tuning.language,
+                wireOf = { it.wire },
+                labelOf = { it.label },
+                coordinator = coordinator,
+                onSelect = { onTuningChange(tuning.copy(language = it)) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> TuningRow(
+    title: String,
+    group: String,
+    options: List<T>,
+    selected: T,
+    wireOf: (T) -> String,
+    labelOf: (T) -> String,
+    coordinator: FocusCoordinator,
+    onSelect: (T) -> Unit
+) {
+    Column {
+        Text(
+            text = title,
+            color = Yam.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            options.forEach { option ->
+                TuningChip(
+                    text = labelOf(option),
+                    selected = option == selected,
+                    key = optionKey(group, wireOf(option)),
+                    coordinator = coordinator,
+                    onClick = { onSelect(option) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TuningChip(
+    text: String,
+    selected: Boolean,
+    key: String,
+    coordinator: FocusCoordinator,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .height(48.dp)
+            .focusTarget(key = key, slot = SLOT_WAVE_DIALOG, coordinator = coordinator),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = if (selected) Yam.Accent.copy(alpha = 0.22f) else Yam.SurfaceHigh,
+            focusedContainerColor = if (selected) Yam.Accent.copy(alpha = 0.32f) else Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(
+                    if (selected) 2.dp else 1.dp,
+                    if (selected) Yam.Accent else Color.White.copy(alpha = 0.12f)
+                ),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = if (selected) Yam.TextPrimary else Yam.TextSecondary,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        }
+    }
+}
+
+private fun handleWaveDpad(
+    event: KeyEvent,
+    coordinator: FocusCoordinator,
+    rows: List<List<String>>
+): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val current = coordinator.currentKey ?: return false
+    var rowIndex = -1
+    var colIndex = -1
+    rows.forEachIndexed { r, keys ->
+        val c = keys.indexOf(current)
+        if (c >= 0) {
+            rowIndex = r
+            colIndex = c
+        }
+    }
+    if (rowIndex < 0) return false
+    return when (event.key) {
+        Key.DirectionLeft -> {
+            if (colIndex > 0) coordinator.focusNow(rows[rowIndex][colIndex - 1])
+            true
+        }
+        Key.DirectionRight -> {
+            if (colIndex < rows[rowIndex].lastIndex) coordinator.focusNow(rows[rowIndex][colIndex + 1])
+            true
+        }
+        Key.DirectionUp -> {
+            if (rowIndex > 0) {
+                val target = rows[rowIndex - 1]
+                coordinator.focusNow(target[colIndex.coerceAtMost(target.lastIndex)])
+            }
+            true
+        }
+        Key.DirectionDown -> {
+            if (rowIndex < rows.lastIndex) {
+                val target = rows[rowIndex + 1]
+                coordinator.focusNow(target[colIndex.coerceAtMost(target.lastIndex)])
+            }
+            true
+        }
+        else -> false
+    }
+}

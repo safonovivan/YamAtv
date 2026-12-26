@@ -1,0 +1,315 @@
+@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+
+package com.safonov.yamatv14.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.ui.components.RowPadding
+import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import com.safonov.yamatv14.ui.focus.focusTarget
+import com.safonov.yamatv14.ui.navigation.AppSection
+import com.safonov.yamatv14.ui.theme.Yam
+
+private const val KEY_LOGOUT = "settings:logout"
+private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
+private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
+private const val SLOT_CONTENT = "content:settings"
+private const val SLOT_DIALOG = "overlay:logout"
+
+@Composable
+fun SettingsScreen(
+    coordinator: FocusCoordinator,
+    account: AuthAccount?,
+    accountError: String?,
+    onLogout: () -> Unit
+) {
+    var dialogOpen by remember { mutableStateOf(false) }
+
+    fun openDialog() {
+        dialogOpen = true
+        coordinator.request(KEY_DIALOG_CANCEL)
+    }
+
+    fun closeDialog() {
+        dialogOpen = false
+        val immediate = coordinator.focusNow(KEY_LOGOUT)
+        if (!immediate) coordinator.request(KEY_LOGOUT)
+    }
+
+    BackHandler(enabled = dialogOpen) { closeDialog() }
+
+    Box(Modifier.fillMaxSize().background(Yam.Background)) {
+        Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
+            Column(Modifier.padding(horizontal = RowPadding)) {
+                Text(
+                    text = AppSection.SETTINGS.label,
+                    color = Yam.TextPrimary,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Аккаунт и выход",
+                    color = Yam.TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Column(Modifier.padding(horizontal = RowPadding)) {
+                Text(
+                    text = "АККАУНТ",
+                    color = Yam.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = account?.login?.takeIf { it.isNotBlank() } ?: "Яндекс Аккаунт",
+                    color = Yam.TextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = when {
+                        account?.plusKnown != true -> "Статус подписки неизвестен"
+                        account.hasPlus -> "Яндекс Плюс активен"
+                        else -> "Нет активной подписки Яндекс Плюс"
+                    },
+                    color = if (account?.plusKnown == true && account.hasPlus) Yam.Accent else Yam.TextSecondary,
+                    fontSize = 15.sp
+                )
+                if (accountError != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = accountError,
+                        color = Yam.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            LogoutCard(
+                onClick = { openDialog() },
+                modifier = Modifier
+                    .padding(horizontal = RowPadding)
+                    .focusTarget(
+                        key = KEY_LOGOUT,
+                        slot = SLOT_CONTENT,
+                        coordinator = coordinator,
+                        exitsLeft = true
+                    )
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Выход очищает токен и возвращает экран входа",
+                color = Yam.TextSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = RowPadding)
+            )
+        }
+
+        if (dialogOpen) {
+            LogoutConfirmDialog(
+                coordinator = coordinator,
+                onCancel = { closeDialog() },
+                onConfirm = {
+                    dialogOpen = false
+                    onLogout()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogoutCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                contentDescription = null,
+                tint = Yam.Love,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "Выйти из аккаунта",
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun LogoutConfirmDialog(
+    coordinator: FocusCoordinator,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .onPreviewKeyEvent { event -> handleDialogDpad(event, coordinator) },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(720.dp)
+                .background(Yam.Surface, RoundedCornerShape(18.dp))
+                .padding(horizontal = 32.dp, vertical = 28.dp)
+        ) {
+            Text(
+                text = "Выйти из аккаунта?",
+                color = Yam.TextPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Токен и данные аккаунта будут удалены. Понадобится войти заново.",
+                color = Yam.TextSecondary,
+                fontSize = 15.sp
+            )
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.fillMaxWidth()) {
+                DialogButton(
+                    text = "Отмена",
+                    key = KEY_DIALOG_CANCEL,
+                    coordinator = coordinator,
+                    onClick = onCancel
+                )
+                Spacer(Modifier.width(16.dp))
+                DialogButton(
+                    text = "Выйти",
+                    key = KEY_DIALOG_CONFIRM,
+                    coordinator = coordinator,
+                    onClick = onConfirm,
+                    danger = true
+                )
+            }
+        }
+    }
+}
+
+private fun handleDialogDpad(event: KeyEvent, coordinator: FocusCoordinator): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val current = coordinator.currentKey
+    return when (event.key) {
+        Key.DirectionUp, Key.DirectionDown -> true
+        Key.DirectionLeft -> {
+            if (current == KEY_DIALOG_CONFIRM) coordinator.focusNow(KEY_DIALOG_CANCEL)
+            true
+        }
+        Key.DirectionRight -> {
+            if (current == KEY_DIALOG_CANCEL) coordinator.focusNow(KEY_DIALOG_CONFIRM)
+            true
+        }
+        else -> false
+    }
+}
+
+@Composable
+private fun DialogButton(
+    text: String,
+    key: String,
+    coordinator: FocusCoordinator,
+    onClick: () -> Unit,
+    danger: Boolean = false
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .height(56.dp)
+            .width(220.dp)
+            .focusTarget(key = key, slot = SLOT_DIALOG, coordinator = coordinator),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.SurfaceHigh,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                color = if (danger) Yam.Love else Yam.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}

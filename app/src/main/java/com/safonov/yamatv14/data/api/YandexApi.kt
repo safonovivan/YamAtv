@@ -1,0 +1,339 @@
+package com.safonov.yamatv14.data.api
+
+import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.data.model.Album
+import com.safonov.yamatv14.data.model.Genre
+import com.safonov.yamatv14.data.model.GenreGroup
+import com.safonov.yamatv14.data.model.Playlist
+import com.safonov.yamatv14.data.model.Track
+import com.safonov.yamatv14.data.model.WaveTuning
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+/** Результат создания ротор-сессии жанра: стартовая последовательность треков и id сессии. */
+data class GenreSession(val tracks: List<Track>, val sessionId: String?)
+
+/**
+ * API-клиент Яндекс Музыки: статус аккаунта, Волна, лайкнутые треки, плейлисты,
+ * чарт и новинки. Все запросы идут через общий NetworkClient.
+ */
+class YandexApi(
+    private val network: NetworkClient = NetworkClient()
+) {
+    suspend fun accountStatus(token: String): AuthAccount {
+        val root = parseObject(network.get("/account/status", token))
+        val result = root.optJSONObject("result")
+            ?: throw ApiException("Неожиданный ответ сервера.")
+        val account = result.optJSONObject("account")
+        val uid = if (account != null && account.has("uid") && !account.isNull("uid")) {
+            account.optLong("uid", 0L)
+        } else {
+            result.optLong("uid", 0L)
+        }
+        val login = account?.optString("login")?.takeIf { it.isNotBlank() }
+            ?: account?.optString("displayName")?.takeIf { it.isNotBlank() }
+            ?: "Яндекс Аккаунт"
+        val plus = result.optJSONObject("plus")
+        return AuthAccount(
+            uid = uid,
+            login = login,
+            hasPlus = plus?.optBoolean("hasPlus", false) == true,
+            plusKnown = plus != null
+        )
+    }
+
+    suspend fun waveInfo(token: String): WaveTuning {
+        val root = parseObject(network.get("/rotor/station/user:onyourwave/info", token))
+        val settings = root.optJSONArray("result")?.optJSONObject(0)?.optJSONObject("settings2")
+        return WaveTuning.fromWire(
+            diversity = settings?.optString("diversity")?.takeIf { it.isNotBlank() },
+            mood = settings?.optString("moodEnergy")?.takeIf { it.isNotBlank() },
+            language = settings?.optString("language")?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun setWaveTuning(token: String, tuning: WaveTuning) {
+        val body = JSONObject()
+            .put("diversity", tuning.diversity.wire)
+            .put("moodEnergy", tuning.mood.wire)
+            .put("language", tuning.language.wire)
+            .put("type", "rotor")
+        network.execute(
+            network.newRequest("/rotor/station/user:onyourwave/settings2", token)
+                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        )
+    }
+
+    suspend fun userPlaylists(token: String, uid: Long): List<Playlist> {
+        val root = parseObject(network.get("/users/$uid/playlists/list", token))
+        val arr = root.optJSONArray("result") ?: return emptyList()
+        return arr.objects().mapNotNull { parsePlaylist(it) }
+    }
+
+    suspend fun playlistTracks(token: String, ownerUid: Long, kind: Int): List<Track> {
+        val root = parseObject(network.get("/users/$ownerUid/playlists/$kind", token))
+        val items = root.optJSONObject("result")?.optJSONArray("tracks") ?: return emptyList()
+        return resolveTracks(token, items)
+    }
+
+    suspend fun albumTracks(token: String, albumId: String): List<Track> {
+        val root = parseObject(network.get("/albums/$albumId/with-tracks", token))
+        val volumes = root.optJSONObject("result")?.optJSONArray("volumes") ?: return emptyList()
+        val tracks = mutableListOf<Track>()
+        for (i in 0 until volumes.length()) {
+            val volume = volumes.optJSONArray(i) ?: continue
+            volume.objects().forEach { obj -> parseTrack(obj)?.let(tracks::add) }
+        }
+        return tracks
+    }
+
+    /** Поиск треков: GET /search?text=...&type=track&page=0 -> result.tracks.results. */
+    suspend fun searchTracks(token: String, query: String, page: Int = 0): List<Track> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val root = parseObject(network.get("/search?text=$encoded&type=track&page=$page", token))
+        val results = root.optJSONObject("result")
+            ?.optJSONObject("tracks")
+            ?.optJSONArray("results")
+            ?: return emptyList()
+        return results.objects().mapNotNull { item ->
+            parseTrack(item.optJSONObject("track") ?: item)
+        }
+    }
+
+    /** История прослушивания: GET /music-history?fullModelsCount=100 -> result.historyTabs[0].items[].tracks[].data.fullModel. */
+    suspend fun historyTracks(token: String): List<Track> {
+        val root = parseObject(network.get("/music-history?fullModelsCount=100", token))
+        val tabs = root.optJSONObject("result")?.optJSONArray("historyTabs") ?: return emptyList()
+        val items = tabs.objects().firstOrNull()?.optJSONArray("items") ?: return emptyList()
+        val tracks = mutableListOf<Track>()
+        for (item in items.objects()) {
+            val itemTracks = item.optJSONArray("tracks") ?: continue
+            for (trackItem in itemTracks.objects()) {
+                val fullModel = trackItem.optJSONObject("data")?.optJSONObject("fullModel") ?: continue
+                parseTrack(fullModel)?.let(tracks::add)
+            }
+        }
+        return tracks
+    }
+
+    /** Жанры: GET /genres?lang=ru -> группы (title/name + subGenres/children) или одиночные жанры. */
+    suspend fun genres(token: String): List<GenreGroup> {
+        val root = parseObject(network.get("/genres?lang=ru", token))
+        val result = root.optJSONArray("result") ?: return emptyList()
+        val groups = mutableListOf<GenreGroup>()
+        for (item in result.objects()) {
+            val title = item.optString("title").takeIf { it.isNotBlank() }
+                ?: item.optString("name").takeIf { it.isNotBlank() } ?: continue
+            val subItems = item.optJSONArray("subGenres") ?: item.optJSONArray("children")
+            val genres = mutableListOf<Genre>()
+            if (subItems != null) {
+                for (sub in subItems.objects()) {
+                    val id = sub.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val subTitle = sub.optString("title").takeIf { it.isNotBlank() }
+                        ?: sub.optString("name").takeIf { it.isNotBlank() } ?: id
+                    genres += Genre(id, subTitle)
+                }
+            }
+            if (genres.isEmpty()) {
+                val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                genres += Genre(id, title)
+            }
+            groups += GenreGroup(title, genres)
+        }
+        return groups
+    }
+
+    /** Ротор-сессия жанра: POST /rotor/session/new (seeds: genre:<id>, includeTracksInResponse). */
+    suspend fun genreSession(token: String, genreId: String): GenreSession {
+        val body = JSONObject()
+            .put("seeds", JSONArray().put("genre:$genreId"))
+            .put("includeTracksInResponse", true)
+        val root = parseObject(
+            network.execute(
+                network.newRequest("/rotor/session/new", token)
+                    .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            )
+        )
+        val result = root.optJSONObject("result")
+        val sessionId = result?.optString("radioSessionId")?.takeIf { it.isNotBlank() }
+        return GenreSession(parseSequence(root), sessionId)
+    }
+
+    /**
+     * Следующая порция треков ротор-сессии: POST /rotor/session/{radioSessionId}/tracks
+     * с телом {"queue": ["<id первого трека текущей последовательности>"]}.
+     */
+    suspend fun sessionTracks(token: String, sessionId: String, queueTrackIds: List<String>): List<Track> {
+        val encoded = URLEncoder.encode(sessionId, "UTF-8")
+        val body = JSONObject().put("queue", JSONArray(queueTrackIds))
+        val root = parseObject(
+            network.execute(
+                network.newRequest("/rotor/session/$encoded/tracks", token)
+                    .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            )
+        )
+        return parseSequence(root)
+    }
+
+    private fun parseSequence(root: JSONObject): List<Track> {
+        val sequence = root.optJSONObject("result")?.optJSONArray("sequence") ?: return emptyList()
+        return sequence.objects().mapNotNull { item ->
+            val track = item.optJSONObject("track") ?: return@mapNotNull null
+            parseTrack(track)
+        }
+    }
+
+    suspend fun likedTracks(token: String, uid: Long): List<Track> {
+        val root = parseObject(network.get("/users/$uid/likes/tracks?rich-tracks=true", token))
+        val result = root.optJSONObject("result") ?: return emptyList()
+        val items = result.optJSONObject("library")?.optJSONArray("tracks")
+            ?: result.optJSONArray("tracks")
+            ?: return emptyList()
+        return resolveTracks(token, items)
+    }
+
+    /** Лайк/снятие лайка: POST /users/{uid}/likes/tracks/add-multiple | remove (форма track-ids). */
+    suspend fun setTrackLiked(token: String, uid: Long, trackId: String, liked: Boolean) {
+        val action = if (liked) "add-multiple" else "remove"
+        val form = FormBody.Builder().add("track-ids", trackId).build()
+        network.execute(
+            network.newRequest("/users/$uid/likes/tracks/$action", token).post(form).build()
+        )
+    }
+
+    /** Чарт: GET /landing3/chart -> result.chart.tracks. */
+    suspend fun chart(token: String): List<Track> {
+        val root = parseObject(network.get("/landing3/chart", token))
+        val chart = root.optJSONObject("result")?.optJSONObject("chart") ?: return emptyList()
+        val items = chart.optJSONArray("tracks") ?: return emptyList()
+        return resolveTracks(token, items)
+    }
+
+    /** Новинки: GET /landing3/new-releases -> id альбомов -> POST /albums. */
+    suspend fun newReleaseAlbums(token: String): List<Album> {
+        val root = parseObject(network.get("/landing3/new-releases", token))
+        val arr = root.optJSONObject("result")?.optJSONArray("newReleases") ?: return emptyList()
+        val ids = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            when (val element = arr.opt(i)) {
+                is String -> if (element.isNotBlank()) ids += element
+                is Number -> ids += element.toString()
+                is JSONObject -> element.optString("id").takeIf { it.isNotBlank() }?.let(ids::add)
+            }
+        }
+        if (ids.isEmpty()) return emptyList()
+        val form = FormBody.Builder().add("album-ids", ids.joinToString(",")).build()
+        val body = network.execute(
+            network.newRequest("/albums", token).post(form).build()
+        )
+        val albums = parseObject(body).optJSONArray("result") ?: return emptyList()
+        return albums.objects().mapNotNull { parseAlbum(it) }
+    }
+
+    private suspend fun resolveTracks(token: String, items: JSONArray): List<Track> {
+        val objects = items.objects()
+        if (objects.isEmpty()) return emptyList()
+        // Если пришли полные треки — второй запрос не нужен.
+        val direct = objects.mapNotNull { item ->
+            val trackObject = item.optJSONObject("track") ?: item
+            parseTrack(trackObject, requireTitle = true)
+        }
+        if (direct.size == objects.size) return direct
+        val ids = objects.mapNotNull { item ->
+            val trackObject = item.optJSONObject("track")
+            trackObject?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: item.optString("id").takeIf { it.isNotBlank() }
+                ?: item.optString("trackId").takeIf { it.isNotBlank() }
+        }
+        if (ids.isEmpty()) return emptyList()
+        val tracks = tracksByIds(token, ids)
+        val byId = tracks.associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
+    private suspend fun tracksByIds(token: String, ids: List<String>): List<Track> {
+        val result = mutableListOf<Track>()
+        for (chunk in ids.chunked(200)) {
+            val form = FormBody.Builder()
+            chunk.forEach { form.add("track-ids", it) }
+            val body = network.execute(
+                network.newRequest("/tracks", token).post(form.build()).build()
+            )
+            parseObject(body).optJSONArray("result")?.objects()?.forEach { obj ->
+                parseTrack(obj)?.let(result::add)
+            }
+        }
+        return result
+    }
+
+    private fun parseObject(body: String): JSONObject = try {
+        JSONObject(body)
+    } catch (e: Exception) {
+        throw ApiException("Неожиданный ответ сервера.", cause = e)
+    }
+
+    private fun parseTrack(item: JSONObject?, requireTitle: Boolean = false): Track? {
+        item ?: return null
+        val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val title = item.optString("title").takeIf { it.isNotBlank() }
+        if (title == null && requireTitle) return null
+        val artists = item.optJSONArray("artists")?.objects()
+            ?.mapNotNull { it.optString("name").takeIf { name -> name.isNotBlank() } }
+            .orEmpty()
+        return Track(
+            id = id,
+            title = title ?: "Без названия",
+            artist = artists.joinToString(", ").ifBlank { "Неизвестный исполнитель" },
+            durationMs = item.optLong("durationMs", 0L)
+        )
+    }
+
+    private fun parseAlbum(item: JSONObject?): Album? {
+        item ?: return null
+        val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
+        val title = item.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val artists = item.optJSONArray("artists")?.objects()
+            ?.mapNotNull { it.optString("name").takeIf { name -> name.isNotBlank() } }
+            .orEmpty()
+        val year = if (item.has("year") && !item.isNull("year")) item.optInt("year") else null
+        return Album(
+            id = id,
+            title = title,
+            artist = artists.joinToString(", ").ifBlank { "Неизвестный исполнитель" },
+            year = year,
+            trackCount = item.optInt("trackCount", 0)
+        )
+    }
+
+    private fun parsePlaylist(item: JSONObject?): Playlist? {
+        item ?: return null
+        val title = item.optString("title").takeIf { it.isNotBlank() } ?: return null
+        val kind = item.optInt("kind", 0)
+        val owner = item.optJSONObject("owner")
+        val ownerUid = if (owner != null && owner.has("uid")) {
+            owner.optLong("uid", 0L)
+        } else {
+            item.optLong("uid", 0L)
+        }
+        return Playlist(
+            ownerUid = ownerUid,
+            kind = kind,
+            title = title,
+            trackCount = item.optInt("trackCount", 0)
+        )
+    }
+
+    private fun JSONArray.objects(): List<JSONObject> =
+        (0 until length()).mapNotNull { optJSONObject(it) }
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
