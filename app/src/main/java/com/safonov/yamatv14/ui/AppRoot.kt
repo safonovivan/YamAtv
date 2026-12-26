@@ -14,7 +14,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,12 +32,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.safonov.yamatv14.AppContainer
 import com.safonov.yamatv14.YamAtvApp
 import com.safonov.yamatv14.data.api.UnauthorizedException
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.model.Track
+import com.safonov.yamatv14.player.QueueKind
 import com.safonov.yamatv14.ui.auth.AuthScreen
 import com.safonov.yamatv14.ui.components.DemoItem
 import com.safonov.yamatv14.ui.components.DemoRowData
@@ -96,6 +98,7 @@ fun AppRoot() {
                 }
                 .onFailure { error ->
                     if (error is UnauthorizedException) {
+                        container.player.stopAndClear()
                         container.authStore.clear()
                         container.focus.reset()
                         account = null
@@ -128,6 +131,7 @@ fun AppRoot() {
             account = account,
             accountError = accountError,
             onLogout = {
+                container.player.stopAndClear()
                 container.authStore.clear()
                 container.focus.reset()
                 account = null
@@ -157,9 +161,23 @@ private fun AuthorizedRoot(
     val homeRows = remember(homeState) { buildHomeRows(homeState) }
     val detailViewModel: DetailViewModel = viewModel()
     val detailState by detailViewModel.state.collectAsStateWithLifecycle()
+    val player = container.player
+    // Позиция обновляется каждые 500 мс; навигации и оверлею она не нужна — отсекаем тики,
+    // а живую позицию для индикатора собирает сам оверлей.
+    val playerState by remember(player) {
+        player.state
+            .map { it.copy(positionMs = 0L, durationMs = 0L) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = player.state.value.copy(positionMs = 0L, durationMs = 0L)
+    )
 
     DisposableEffect(Unit) {
         onDispose { detailViewModel.close() }
+    }
+
+    LaunchedEffect(Unit) {
+        player.connect()
     }
 
     LaunchedEffect(account?.uid) {
@@ -175,16 +193,13 @@ private fun AuthorizedRoot(
     var playerOrigin by rememberSaveable { mutableStateOf<String?>(null) }
     var detailKey by remember { mutableStateOf<String?>(null) }
     var detailOrigin by remember { mutableStateOf<String?>(null) }
-    var queue by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var queueIndex by remember { mutableIntStateOf(0) }
-    var queueIsWave by remember { mutableStateOf(false) }
     var waveLoading by remember { mutableStateOf(false) }
     var waveLoadingMore by remember { mutableStateOf(false) }
     var waveError by remember { mutableStateOf<String?>(null) }
     var waveNotice by remember { mutableStateOf<String?>(null) }
     var waveSettingsOpen by remember { mutableStateOf(false) }
-    val currentTrack = queue.getOrNull(queueIndex)
-    val queueSize = queue.size
+    val currentTrack = playerState.currentTrack
+    val queueIsWave = playerState.kind == QueueKind.WAVE
     val repository = container.repository
     val scope = rememberCoroutineScope()
     val stateHolder = rememberSaveableStateHolder()
@@ -240,14 +255,12 @@ private fun AuthorizedRoot(
             if (!immediate) coordinator.request(origin)
         }
 
-        fun openTrack(track: Track, tracks: List<Track>, originKey: String) {
+        fun openTrack(track: Track, tracks: List<Track>, originKey: String, kind: QueueKind) {
             val list = if (tracks.isEmpty()) listOf(track) else tracks
             val index = list.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
-            queue = list
-            queueIndex = index
-            queueIsWave = false
             waveNotice = null
             waveSettingsOpen = false
+            player.play(list, index, kind)
             openPlayer(originKey)
         }
 
@@ -258,15 +271,16 @@ private fun AuthorizedRoot(
         }
 
         fun preloadWaveIfNeeded() {
-            if (!queueIsWave || waveLoadingMore) return
-            if (queue.lastIndex - queueIndex > WAVE_PRELOAD_THRESHOLD) return
+            val st = player.state.value
+            if (st.kind != QueueKind.WAVE || waveLoadingMore) return
+            if (st.queue.lastIndex - st.currentIndex > WAVE_PRELOAD_THRESHOLD) return
             waveLoadingMore = true
             scope.launch {
                 val result = runCatching { repository.waveMore() }
                 waveLoadingMore = false
                 result.onSuccess { fresh ->
                     if (fresh.isNotEmpty()) {
-                        queue = queue + fresh
+                        player.appendTracks(fresh)
                         waveNotice = null
                     }
                 }.onFailure { error ->
@@ -287,11 +301,9 @@ private fun AuthorizedRoot(
                     if (tracks.isEmpty()) {
                         waveError = "Не удалось получить треки Волны. Попробуйте ещё раз."
                     } else {
-                        queue = tracks
-                        queueIndex = 0
-                        queueIsWave = true
                         waveNotice = null
                         waveSettingsOpen = false
+                        player.play(tracks, 0, QueueKind.WAVE)
                         openPlayer(AppSection.HOME.firstFocusKey)
                     }
                 }.onFailure { error ->
@@ -303,40 +315,40 @@ private fun AuthorizedRoot(
 
         fun playerPrev() {
             waveNotice = null
-            if (queueIndex > 0) queueIndex -= 1
+            player.previous()
         }
 
         fun playerNext() {
-            if (queue.isEmpty()) return
-            val current = queue.getOrNull(queueIndex) ?: return
+            val st = player.state.value
+            if (st.queue.isEmpty()) return
+            val current = st.currentTrack ?: return
             waveNotice = null
-            if (queueIsWave) {
-                scope.launch {
-                    runCatching { repository.waveSkip(current.id) }.onFailure { error ->
-                        waveNotice = error.message?.takeIf { it.isNotBlank() }
-                            ?: "Не удалось отправить пропуск"
-                    }
+            if (st.kind != QueueKind.WAVE) {
+                player.next()
+                return
+            }
+            scope.launch {
+                runCatching { repository.waveSkip(current.id) }.onFailure { error ->
+                    waveNotice = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось отправить пропуск"
                 }
             }
-            when {
-                queueIndex < queue.lastIndex -> {
-                    queueIndex += 1
-                    preloadWaveIfNeeded()
-                }
-                queueIsWave && !waveLoadingMore -> {
-                    waveLoadingMore = true
-                    scope.launch {
-                        val result = runCatching { repository.waveMore() }
-                        waveLoadingMore = false
-                        result.onSuccess { fresh ->
-                            if (fresh.isNotEmpty()) {
-                                queue = queue + fresh
-                                queueIndex = (queueIndex + 1).coerceAtMost(queue.lastIndex)
-                            }
-                        }.onFailure { error ->
-                            waveNotice = error.message?.takeIf { it.isNotBlank() }
-                                ?: "Не удалось догрузить Волну"
+            if (st.currentIndex < st.queue.lastIndex) {
+                player.next()
+                preloadWaveIfNeeded()
+            } else if (!waveLoadingMore) {
+                waveLoadingMore = true
+                scope.launch {
+                    val result = runCatching { repository.waveMore() }
+                    waveLoadingMore = false
+                    result.onSuccess { fresh ->
+                        if (fresh.isNotEmpty()) {
+                            player.appendTracks(fresh)
+                            player.next()
                         }
+                    }.onFailure { error ->
+                        waveNotice = error.message?.takeIf { it.isNotBlank() }
+                            ?: "Не удалось догрузить Волну"
                     }
                 }
             }
@@ -351,6 +363,18 @@ private fun AuthorizedRoot(
         }
 
         fun openItem(rowId: String, item: DemoItem, originKey: String) {
+            if (rowId == "likes") {
+                val tracks = homeState.likedTracks
+                val track = tracks.firstOrNull { it.id == item.id } ?: return
+                openTrack(track, tracks, originKey, QueueKind.LIKES)
+                return
+            }
+            if (rowId == "hits") {
+                val tracks = homeState.chartTracks
+                val track = tracks.firstOrNull { it.id == item.id } ?: return
+                openTrack(track, tracks, originKey, QueueKind.HITS)
+                return
+            }
             val target = when (rowId) {
                 "playlists" -> {
                     val ownerUid = item.id.substringBefore('_').toLongOrNull() ?: return
@@ -459,6 +483,13 @@ private fun AuthorizedRoot(
             }
         }
 
+        // Волна: догружаем порцию заранее, в том числе при автопереходе между треками.
+        LaunchedEffect(playerState.kind, playerState.currentIndex) {
+            if (playerState.kind == QueueKind.WAVE && playerState.queue.isNotEmpty()) {
+                preloadWaveIfNeeded()
+            }
+        }
+
         // R1: стартовый фокус — первый элемент контента Главной.
         LaunchedEffect(Unit) {
             coordinator.request(
@@ -491,6 +522,7 @@ private fun AuthorizedRoot(
                         val overlayLastKey = when {
                             currentTrack == null -> "player:next"
                             queueIsWave -> "player:waveSettings"
+                            playerState.supportsRepeatShuffle -> "player:shuffle"
                             else -> "player:like"
                         }
                         handleDpad(
@@ -521,7 +553,12 @@ private fun AuthorizedRoot(
                                 error = detailState.error,
                                 coordinator = coordinator,
                                 onTrackClick = { track, originKey ->
-                                    openTrack(track, detailState.tracks, originKey)
+                                    val kind = if (detailTarget.kind == DetailKind.ALBUM) {
+                                        QueueKind.ALBUM
+                                    } else {
+                                        QueueKind.PLAYLIST
+                                    }
+                                    openTrack(track, detailState.tracks, originKey, kind)
                                 }
                             )
                             allRow != null -> AllItemsScreen(
@@ -558,13 +595,15 @@ private fun AuthorizedRoot(
                                 accountError = accountError,
                                 onLogout = onLogout,
                                 onOpenSearchTrack = { track, queue, originKey ->
-                                    openTrack(track, queue, originKey)
+                                    openTrack(track, queue, originKey, QueueKind.SEARCH)
                                 },
                                 onOpenHistoryTrack = { track, queue, originKey ->
-                                    openTrack(track, queue, originKey)
+                                    openTrack(track, queue, originKey, QueueKind.HISTORY)
                                 },
                                 onOpenGenreFlow = { queue, originKey ->
-                                    if (queue.isNotEmpty()) openTrack(queue.first(), queue, originKey)
+                                    if (queue.isNotEmpty()) {
+                                        openTrack(queue.first(), queue, originKey, QueueKind.GENRE)
+                                    }
                                 },
                                 overlayOpen = playerOpen
                             )
@@ -573,23 +612,37 @@ private fun AuthorizedRoot(
                 }
             }
             if (playerOpen) {
+                // Живая позицию/длительность собирает оверлей, а не AppRoot — чтобы
+                // тиках 500 мс не перерисовывался весь экран.
+                val livePlayerState by player.state.collectAsStateWithLifecycle()
+                val liveTrack = livePlayerState.currentTrack
                 PlayerOverlay(
                     coordinator = coordinator,
-                    currentTrack = currentTrack,
-                    queueSize = queueSize,
-                    liked = currentTrack?.let { track ->
+                    currentTrack = liveTrack,
+                    queueSize = livePlayerState.queue.size,
+                    liked = liveTrack?.let { track ->
                         homeState.likedTracks.any { it.id == track.id }
                     } ?: false,
                     likeError = likeError,
                     notice = waveNotice,
-                    showWaveSettings = queueIsWave && currentTrack != null,
+                    showWaveSettings = livePlayerState.kind == QueueKind.WAVE && liveTrack != null,
+                    showRepeatShuffle = livePlayerState.supportsRepeatShuffle && liveTrack != null,
+                    isPlaying = livePlayerState.isPlaying,
+                    isBuffering = livePlayerState.isBuffering,
+                    positionMs = livePlayerState.positionMs,
+                    durationMs = livePlayerState.durationMs,
+                    repeatMode = livePlayerState.repeatMode,
+                    shuffleEnabled = livePlayerState.shuffleEnabled,
+                    onTogglePlayPause = { player.togglePlayPause() },
                     onToggleLike = {
-                        currentTrack?.let { track ->
+                        liveTrack?.let { track ->
                             homeViewModel.toggleLike(account?.uid ?: 0L, track)
                         }
                     },
                     onPrev = { playerPrev() },
                     onNext = { playerNext() },
+                    onCycleRepeat = { player.cycleRepeat() },
+                    onToggleShuffle = { player.toggleShuffle() },
                     onOpenWaveSettings = { waveSettingsOpen = true }
                 )
             }

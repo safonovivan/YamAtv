@@ -19,7 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -36,6 +40,7 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.model.Track
+import com.safonov.yamatv14.player.RepeatMode
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.navigation.AppSection
@@ -50,9 +55,19 @@ fun PlayerOverlay(
     likeError: String? = null,
     notice: String? = null,
     showWaveSettings: Boolean = false,
+    showRepeatShuffle: Boolean = false,
+    isPlaying: Boolean = false,
+    isBuffering: Boolean = false,
+    positionMs: Long = 0L,
+    durationMs: Long = 0L,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    shuffleEnabled: Boolean = false,
+    onTogglePlayPause: () -> Unit = {},
     onToggleLike: () -> Unit = {},
     onPrev: () -> Unit = {},
     onNext: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
     onOpenWaveSettings: () -> Unit = {}
 ) {
     val slot = "overlay:player"
@@ -75,9 +90,23 @@ fun PlayerOverlay(
                     color = Yam.TextSecondary,
                     fontSize = 16.sp
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Очередь: ${tracksLabel(queueSize)} · Звук появится на этапе 5",
+                    text = progressLabel(positionMs, durationMs),
+                    color = Yam.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(6.dp))
+                val status = when {
+                    isBuffering -> "Загрузка…"
+                    !isPlaying -> "Пауза"
+                    else -> null
+                }
+                val queueLine = "Очередь: ${tracksLabel(queueSize)}" +
+                    if (status != null) " · $status" else ""
+                Text(
+                    text = queueLine,
                     color = Yam.TextSecondary,
                     fontSize = 13.sp
                 )
@@ -90,7 +119,7 @@ fun PlayerOverlay(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Демо-заглушка: плеер появится на этапе 5",
+                    text = "Нет активного трека — выберите трек или запустите Волну",
                     color = Yam.TextSecondary,
                     fontSize = 14.sp
                 )
@@ -126,12 +155,13 @@ fun PlayerOverlay(
                     onClick = onPrev
                 )
                 PlayerRoundButton(
-                    icon = Icons.Rounded.PlayArrow,
+                    icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     description = "Play/Pause",
                     key = AppSection.PLAYER.firstFocusKey,
                     slot = slot,
                     coordinator = coordinator,
-                    size = 84
+                    size = 84,
+                    onClick = onTogglePlayPause
                 )
                 PlayerRoundButton(
                     icon = Icons.Rounded.SkipNext,
@@ -154,6 +184,32 @@ fun PlayerOverlay(
                         tint = if (liked) Yam.Love else Yam.TextPrimary
                     )
                 }
+                if (currentTrack != null && showRepeatShuffle) {
+                    PlayerRoundButton(
+                        icon = if (repeatMode == RepeatMode.ONE) {
+                            Icons.Rounded.RepeatOne
+                        } else {
+                            Icons.Rounded.Repeat
+                        },
+                        description = "Повтор: ${repeatMode.label}",
+                        key = "player:repeat",
+                        slot = slot,
+                        coordinator = coordinator,
+                        size = 64,
+                        onClick = onCycleRepeat,
+                        tint = if (repeatMode != RepeatMode.OFF) Yam.Accent else Yam.TextPrimary
+                    )
+                    PlayerRoundButton(
+                        icon = Icons.Rounded.Shuffle,
+                        description = if (shuffleEnabled) "Перемешивание: вкл" else "Перемешивание: выкл",
+                        key = "player:shuffle",
+                        slot = slot,
+                        coordinator = coordinator,
+                        size = 64,
+                        onClick = onToggleShuffle,
+                        tint = if (shuffleEnabled) Yam.Accent else Yam.TextPrimary
+                    )
+                }
                 if (showWaveSettings) {
                     PlayerPillButton(
                         text = "Настройки волны",
@@ -171,6 +227,27 @@ fun PlayerOverlay(
                 fontSize = 13.sp
             )
         }
+    }
+}
+
+/** Текущая позиция и длительность (только индикатор, без перемотки). */
+internal fun progressLabel(positionMs: Long, durationMs: Long): String =
+    if (durationMs > 0L) {
+        "${formatPlayerTime(positionMs)} / ${formatPlayerTime(durationMs)}"
+    } else {
+        formatPlayerTime(positionMs)
+    }
+
+internal fun formatPlayerTime(ms: Long): String {
+    val totalSeconds = ms.coerceAtLeast(0L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    val two = { value: Long -> value.toString().padStart(2, '0') }
+    return if (hours > 0L) {
+        "$hours:${two(minutes)}:${two(seconds)}"
+    } else {
+        "$minutes:${two(seconds)}"
     }
 }
 

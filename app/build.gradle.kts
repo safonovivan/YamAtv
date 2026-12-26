@@ -44,8 +44,8 @@ android {
         applicationId = "com.safonov.yamatv14"
         minSdk = 29
         targetSdk = 34
-        versionCode = 96
-        versionName = "0.4.36"
+        versionCode = 97
+        versionName = "0.4.37"
     }
 
     signingConfigs {
@@ -106,6 +106,11 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.tv.material)
     implementation(libs.androidx.tv.foundation)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.common)
 
     implementation(libs.okhttp)
     implementation(libs.androidx.security.crypto)

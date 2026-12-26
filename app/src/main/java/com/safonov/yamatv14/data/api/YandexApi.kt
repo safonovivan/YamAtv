@@ -22,6 +22,14 @@ data class GenreSession(val tracks: List<Track>, val sessionId: String?)
 /** Результат порции Волны: треки последовательности и batchId для фидбека станции. */
 data class WaveBatch(val tracks: List<Track>, val batchId: String?)
 
+/** Вариант потока из download-info: кодек, битрейт, URL XML-дескриптора, признак превью. */
+data class StreamVariant(
+    val codec: String,
+    val bitrateKbps: Int,
+    val downloadInfoUrl: String,
+    val preview: Boolean
+)
+
 /**
  * API-клиент Яндекс Музыки: статус аккаунта, Волна, лайкнутые треки, плейлисты,
  * чарт и новинки. Все запросы идут через общий NetworkClient.
@@ -169,6 +177,23 @@ class YandexApi(
             }
         }
         return tracks
+    }
+
+    /** Варианты потока трека: GET /tracks/{id}/download-info -> result[]. */
+    suspend fun downloadInfo(token: String, trackId: String): List<StreamVariant> {
+        val encoded = URLEncoder.encode(trackId, "UTF-8")
+        val root = parseObject(network.get("/tracks/$encoded/download-info", token))
+        val arr = root.optJSONArray("result") ?: return emptyList()
+        return arr.objects().mapNotNull { item ->
+            val codec = item.optString("codec").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val url = item.optString("downloadInfoUrl").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            StreamVariant(
+                codec = codec,
+                bitrateKbps = item.optInt("bitrateInKbps", 0),
+                downloadInfoUrl = url,
+                preview = item.optBoolean("preview", false)
+            )
+        }
     }
 
     /** Жанры: GET /genres?lang=ru -> группы (title/name + subGenres/children) или одиночные жанры. */

@@ -5,14 +5,21 @@ import com.safonov.yamatv14.data.api.YandexApi
 import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.history.SearchHistoryStore
 import com.safonov.yamatv14.data.repo.MusicRepository
+import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateRepository
+import com.safonov.yamatv14.player.PlayerController
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 
 class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
     val focus = FocusCoordinator()
-    var authStore: AuthStore = AuthStore(context.applicationContext)
+    var authStore: AuthStore = AuthStore(appContext)
     val api = YandexApi()
-    val searchHistory = SearchHistoryStore(context.applicationContext)
+    val searchHistory = SearchHistoryStore(appContext)
     val updates = UpdateRepository()
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
+    val streamResolver: StreamResolver by lazy {
+        StreamResolver(api = api, tokenProvider = { authStore.getToken() })
+    }
+    val player: PlayerController by lazy { PlayerController(appContext) }
 }

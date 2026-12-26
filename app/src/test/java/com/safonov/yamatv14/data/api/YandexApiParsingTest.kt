@@ -434,4 +434,21 @@ class YandexApiParsingTest {
         assertEquals("2026-12-26T10:00:00+05:00", body.getString("timestamp"))
         assertEquals(0.1, body.getDouble("totalPlayedSeconds"), 0.0001)
     }
+
+    @Test
+    fun downloadInfo_parsesVariants() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":[
+                    {"codec":"aac","bitrateInKbps":192,"downloadInfoUrl":"https://example.invalid/a","preview":false},
+                    {"codec":"mp3","bitrateInKbps":128,"downloadInfoUrl":"https://example.invalid/m","preview":true}
+                ]}"""
+            )
+        )
+        val variants = api().downloadInfo("token", "123")
+        assertEquals(2, variants.size)
+        assertEquals(StreamVariant("aac", 192, "https://example.invalid/a", false), variants[0])
+        assertEquals(StreamVariant("mp3", 128, "https://example.invalid/m", true), variants[1])
+        assertEquals("/tracks/123/download-info", server.takeRequest().path)
+    }
 }

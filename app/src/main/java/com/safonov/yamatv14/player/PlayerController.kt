@@ -1,0 +1,339 @@
+package com.safonov.yamatv14.player
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.safonov.yamatv14.data.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.random.Random
+
+/**
+ * Управление плеером: подключение к [PlaybackService] через MediaController, очередь,
+ * повтор, перемешивание и сохранение/восстановление состояния между запусками.
+ */
+class PlayerController(
+    context: Context,
+    private val random: Random = Random.Default
+) {
+    private val appContext = context.applicationContext
+    private val stateStore = PlayerStateStore(appContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var progressJob: Job? = null
+    private var restored = false
+    private var pendingAction: (() -> Unit)? = null
+
+    private var queue: List<Track> = emptyList()
+    private var originalQueue: List<Track> = emptyList()
+    private var kind: QueueKind = QueueKind.OTHER
+    private var shuffleEnabled = false
+    private var repeatMode = RepeatMode.OFF
+    private var currentIndex = 0
+
+    private val _state = MutableStateFlow(PlayerState())
+    val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish()
+        }
+    }
+
+    fun connect() {
+        if (controller != null || controllerFuture != null) return
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            runCatching { future.get() }.onSuccess { mediaController ->
+                controller = mediaController
+                mediaController.addListener(listener)
+                if (!restored) {
+                    restored = true
+                    restoreSavedState(mediaController)
+                }
+                startProgress()
+                val action = pendingAction
+                pendingAction = null
+                action?.invoke()
+                publish()
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    /** Запуск новой очереди с выбранного трека; повтор и перемешивание сбрасываются. */
+    fun play(tracks: List<Track>, startIndex: Int, queueKind: QueueKind) {
+        if (tracks.isEmpty()) return
+        val index = startIndex.coerceIn(tracks.indices)
+        val apply = {
+            val mediaController = controller
+            if (mediaController != null) {
+                queue = tracks
+                originalQueue = tracks
+                kind = queueKind
+                shuffleEnabled = false
+                repeatMode = RepeatMode.OFF
+                currentIndex = index
+                mediaController.setMediaItems(tracks.map(::toMediaItem), index, 0L)
+                mediaController.setRepeatMode(Player.REPEAT_MODE_OFF)
+                mediaController.prepare()
+                mediaController.play()
+                publish()
+                saveState()
+            }
+        }
+        if (controller != null) {
+            apply()
+        } else {
+            pendingAction = apply
+            connect()
+        }
+    }
+
+    /** Догрузка треков в конец текущей очереди (Волна), только новые по id. */
+    fun appendTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val mediaController = controller ?: return
+        val known = queue.mapTo(mutableSetOf()) { it.id }
+        val fresh = tracks.filter { known.add(it.id) }
+        if (fresh.isEmpty()) return
+        mediaController.addMediaItems(fresh.map(::toMediaItem))
+        queue = queue + fresh
+        originalQueue = if (shuffleEnabled) originalQueue + fresh else queue
+        publish()
+        saveState()
+    }
+
+    fun togglePlayPause() {
+        val mediaController = controller ?: return
+        if (mediaController.isPlaying) {
+            mediaController.pause()
+            saveState()
+        } else {
+            if (mediaController.playbackState == Player.STATE_IDLE) mediaController.prepare()
+            mediaController.play()
+            saveState()
+        }
+        publish()
+    }
+
+    fun next() {
+        val mediaController = controller ?: return
+        val count = mediaController.mediaItemCount
+        if (count == 0) return
+        val current = mediaController.currentMediaItemIndex.coerceAtLeast(0)
+        val target = when {
+            current + 1 < count -> current + 1
+            repeatMode == RepeatMode.ALL || repeatMode == RepeatMode.ONE -> 0
+            else -> return
+        }
+        mediaController.seekTo(target, 0L)
+        mediaController.play()
+        publish()
+        saveState()
+    }
+
+    fun previous() {
+        val mediaController = controller ?: return
+        val count = mediaController.mediaItemCount
+        if (count == 0) return
+        val current = mediaController.currentMediaItemIndex.coerceAtLeast(0)
+        val target = when {
+            current > 0 -> current - 1
+            repeatMode == RepeatMode.ALL || repeatMode == RepeatMode.ONE -> count - 1
+            else -> return
+        }
+        mediaController.seekTo(target, 0L)
+        mediaController.play()
+        publish()
+        saveState()
+    }
+
+    /** Переключает режим повтора: выкл -> вся очередь -> один трек (только likes/альбомы). */
+    fun cycleRepeat() {
+        if (!kind.supportsRepeatShuffle) return
+        val mediaController = controller ?: return
+        repeatMode = repeatMode.next()
+        mediaController.setRepeatMode(repeatMode.toExoRepeatMode())
+        publish()
+        saveState()
+    }
+
+    /**
+     * Перемешивание (только likes/альбомы): вкл — текущий трек остаётся первым, остальные
+     * случайно; выкл — исходный порядок очереди, текущий трек не меняется.
+     */
+    fun toggleShuffle() {
+        if (!kind.supportsRepeatShuffle) return
+        val mediaController = controller ?: return
+        val currentTrack = queue.getOrNull(currentIndex) ?: return
+        val position = mediaController.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = mediaController.playWhenReady
+        val newQueue: List<Track>
+        val newIndex: Int
+        if (!shuffleEnabled) {
+            newQueue = shuffledAroundCurrent(
+                currentTrack,
+                originalQueue.filterNot { it.id == currentTrack.id },
+                random
+            )
+            newIndex = 0
+        } else {
+            newQueue = originalQueue
+            newIndex = originalQueue.indexOfFirst { it.id == currentTrack.id }.takeIf { it >= 0 } ?: 0
+        }
+        shuffleEnabled = !shuffleEnabled
+        queue = newQueue
+        currentIndex = newIndex
+        mediaController.setMediaItems(newQueue.map(::toMediaItem), newIndex, position)
+        mediaController.setRepeatMode(repeatMode.toExoRepeatMode())
+        mediaController.prepare()
+        mediaController.playWhenReady = wasPlaying
+        publish()
+        saveState()
+    }
+
+    /** Остановить воспроизведение и очистить сохранённое состояние (выход из аккаунта). */
+    fun stopAndClear() {
+        pendingAction = null
+        val mediaController = controller
+        mediaController?.stop()
+        mediaController?.clearMediaItems()
+        queue = emptyList()
+        originalQueue = emptyList()
+        kind = QueueKind.OTHER
+        shuffleEnabled = false
+        repeatMode = RepeatMode.OFF
+        currentIndex = 0
+        stateStore.clear()
+        publish()
+    }
+
+    fun saveState() {
+        if (queue.isEmpty()) return
+        val mediaController = controller
+        val position = mediaController?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val mcIndex = mediaController?.currentMediaItemIndex ?: -1
+        val index = if (mcIndex in queue.indices) mcIndex else currentIndex.coerceIn(0, queue.lastIndex)
+        stateStore.save(
+            SavedPlayerState(
+                queue = queue,
+                originalQueue = originalQueue.ifEmpty { queue },
+                index = index,
+                positionMs = position,
+                repeatMode = repeatMode,
+                shuffleEnabled = shuffleEnabled,
+                kind = kind
+            )
+        )
+    }
+
+    private fun restoreSavedState(mediaController: MediaController) {
+        if (mediaController.mediaItemCount > 0) return
+        val saved = stateStore.load() ?: return
+        if (saved.queue.isEmpty()) return
+        queue = saved.queue
+        originalQueue = saved.originalQueue.ifEmpty { saved.queue }
+        kind = saved.kind
+        shuffleEnabled = saved.shuffleEnabled
+        repeatMode = saved.repeatMode
+        currentIndex = saved.index.coerceIn(0, queue.lastIndex)
+        mediaController.setMediaItems(
+            queue.map(::toMediaItem),
+            currentIndex,
+            saved.positionMs.coerceAtLeast(0L)
+        )
+        mediaController.setRepeatMode(repeatMode.toExoRepeatMode())
+        mediaController.prepare()
+        mediaController.playWhenReady = false
+        publish()
+    }
+
+    private fun startProgress() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            var ticks = 0
+            while (isActive) {
+                publish()
+                val mediaController = controller
+                if (mediaController != null && mediaController.isPlaying) {
+                    ticks += 1
+                    if (ticks >= 4) {
+                        ticks = 0
+                        saveState()
+                    }
+                } else {
+                    ticks = 0
+                }
+                delay(500)
+            }
+        }
+    }
+
+    private fun publish() {
+        val mediaController = controller
+        if (mediaController == null) {
+            _state.value = PlayerState(connected = false)
+            return
+        }
+        val mcIndex = mediaController.currentMediaItemIndex
+        val index = if (mcIndex in queue.indices) {
+            mcIndex
+        } else {
+            currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        }
+        currentIndex = index
+        val duration = mediaController.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: queue.getOrNull(index)?.durationMs
+            ?: 0L
+        _state.value = PlayerState(
+            connected = true,
+            currentTrack = queue.getOrNull(index),
+            queue = queue,
+            currentIndex = index,
+            isPlaying = mediaController.isPlaying,
+            isBuffering = mediaController.playbackState == Player.STATE_BUFFERING,
+            positionMs = mediaController.currentPosition.coerceAtLeast(0L),
+            durationMs = duration,
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            kind = kind
+        )
+    }
+
+    private fun toMediaItem(track: Track): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri("yamatv://track/${track.id}")
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .build()
+            )
+            .build()
+}
+
+private fun RepeatMode.toExoRepeatMode(): Int = when (this) {
+    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+}

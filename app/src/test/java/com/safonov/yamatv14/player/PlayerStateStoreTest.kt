@@ -1,0 +1,92 @@
+package com.safonov.yamatv14.player
+
+import com.safonov.yamatv14.data.model.Track
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class PlayerStateStoreTest {
+
+    private fun track(id: String) = Track(id, "Трек $id", "Артист $id", 180_000L)
+
+    @Test
+    fun encodeDecode_roundTrip() {
+        val queue = listOf(track("1"), track("2"), track("3"))
+        val saved = SavedPlayerState(
+            queue = queue,
+            originalQueue = queue,
+            index = 2,
+            positionMs = 42_500L,
+            repeatMode = RepeatMode.ALL,
+            shuffleEnabled = true,
+            kind = QueueKind.LIKES
+        )
+        val decoded = decodePlayerState(encodePlayerState(saved))
+        assertEquals(saved, decoded)
+        assertEquals("Трек 2", decoded?.queue?.get(1)?.title)
+        assertEquals(180_000L, decoded?.queue?.get(1)?.durationMs)
+    }
+
+    @Test
+    fun decodePlayerState_invalidOrEmpty_returnsNull() {
+        assertNull(decodePlayerState(null))
+        assertNull(decodePlayerState(""))
+        assertNull(decodePlayerState("not json"))
+        assertNull(decodePlayerState("{}"))
+        assertNull(decodePlayerState("""{"queue":[]}"""))
+    }
+
+    @Test
+    fun decodePlayerState_clampsIndexAndFallsBackToQueue() {
+        val json = """{"queue":[{"id":"1","title":"A","artist":"B"}],"index":99,"positionMs":-5,"repeat":"bogus","kind":"bogus"}"""
+        val decoded = decodePlayerState(json)
+        assertEquals(0, decoded?.index)
+        assertEquals(0L, decoded?.positionMs)
+        assertEquals(RepeatMode.OFF, decoded?.repeatMode)
+        assertEquals(QueueKind.OTHER, decoded?.kind)
+        assertEquals(listOf("1"), decoded?.originalQueue?.map { it.id })
+    }
+
+    @Test
+    fun repeatMode_cyclesAndParsesWire() {
+        assertEquals(RepeatMode.ALL, RepeatMode.OFF.next())
+        assertEquals(RepeatMode.ONE, RepeatMode.ALL.next())
+        assertEquals(RepeatMode.OFF, RepeatMode.ONE.next())
+        assertEquals(RepeatMode.ONE, RepeatMode.fromWire("one"))
+        assertEquals(RepeatMode.OFF, RepeatMode.fromWire("unknown"))
+        assertEquals(RepeatMode.OFF, RepeatMode.fromWire(null))
+    }
+
+    @Test
+    fun supportsRepeatShuffle_onlyLikesAndAlbum() {
+        assertTrue(QueueKind.LIKES.supportsRepeatShuffle)
+        assertTrue(QueueKind.ALBUM.supportsRepeatShuffle)
+        listOf(
+            QueueKind.WAVE,
+            QueueKind.PLAYLIST,
+            QueueKind.SEARCH,
+            QueueKind.HISTORY,
+            QueueKind.GENRE,
+            QueueKind.HITS,
+            QueueKind.OTHER
+        ).forEach { assertFalse(it.supportsRepeatShuffle) }
+        assertTrue(PlayerState(kind = QueueKind.ALBUM).supportsRepeatShuffle)
+        assertFalse(PlayerState(kind = QueueKind.WAVE).supportsRepeatShuffle)
+        assertEquals(QueueKind.SEARCH, QueueKind.fromWire("search"))
+        assertEquals(QueueKind.OTHER, QueueKind.fromWire("nope"))
+    }
+
+    @Test
+    fun shuffledAroundCurrent_keepsCurrentFirstAndAllTracks() {
+        val current = track("2")
+        val others = listOf(track("1"), track("3"), track("4"), track("5"))
+        val shuffled = shuffledAroundCurrent(current, others, Random(7))
+        assertEquals(current, shuffled.first())
+        assertEquals(setOf("1", "2", "3", "4", "5"), shuffled.map { it.id }.toSet())
+        assertEquals(5, shuffled.size)
+        assertEquals(listOf("1", "3", "4", "5"), shuffled.drop(1).map { it.id }.sorted())
+    }
+}
