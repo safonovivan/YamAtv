@@ -395,7 +395,7 @@ class PlayerController(
     private fun toMediaItem(track: Track): MediaItem =
         MediaItem.Builder()
             .setMediaId(track.id)
-            .setUri("yamatv://track/${track.id}")
+            .setUri(trackUri(track.id))
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)

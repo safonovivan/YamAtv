@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import com.safonov.yamatv14.ui.focus.focusTarget
@@ -67,6 +69,8 @@ fun SettingsScreen(
     var dialogOpen by remember { mutableStateOf(false) }
     val viewModel: SettingsViewModel = viewModel()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
     fun onUpdateAction() {
         when (val state = updateState) {
@@ -140,6 +144,22 @@ fun SettingsScreen(
                         fontSize = 13.sp
                     )
                 }
+            }
+            Spacer(Modifier.height(20.dp))
+            Column(Modifier.padding(horizontal = RowPadding)) {
+                Text(
+                    text = "КЭШ АУДИО",
+                    color = Yam.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Занято ${AudioCache.formatSize(cacheSizeBytes)} из ${AudioCache.formatSize(AudioCache.MAX_BYTES)}",
+                    color = Yam.TextPrimary,
+                    fontSize = 15.sp
+                )
             }
             Spacer(Modifier.height(20.dp))
             Column(Modifier.padding(horizontal = RowPadding)) {

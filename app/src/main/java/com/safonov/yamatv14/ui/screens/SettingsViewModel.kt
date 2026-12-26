@@ -9,9 +9,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.safonov.yamatv14.BuildConfig
 import com.safonov.yamatv14.YamAtvApp
+import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.data.update.UpdateRelease
 import com.safonov.yamatv14.data.update.hasUpdate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,8 +38,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val repository = (application as YamAtvApp).container.updates
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+    private val _cacheSizeBytes = MutableStateFlow(0L)
+    val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
     val currentVersion: String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
+    /** Перечитывает занятый размер аудио-кэша (в IO-потоке). */
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cacheSizeBytes.value = AudioCache.sizeBytes(getApplication())
+        }
+    }
 
     fun checkUpdates() {
         val current = _updateState.value
