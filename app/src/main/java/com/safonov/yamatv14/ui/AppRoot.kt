@@ -2,8 +2,14 @@
 
 package com.safonov.yamatv14.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
@@ -30,6 +36,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -153,6 +160,7 @@ private fun AuthorizedRoot(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    RequestNotificationsPermissionOnce()
     val coordinator = container.focus
     val token = remember { container.authStore.getToken().orEmpty() }
     val homeViewModel: HomeViewModel = viewModel(key = "home-$token")
@@ -670,6 +678,33 @@ private fun AuthorizedRoot(
         }
     }
 }
+
+/**
+ * Однократный запрос разрешения на уведомления (Android 13+): нужно для уведомления-плеера
+ * Media3. Отказ не ломает воспроизведение и медиа-кнопки; повторно не спрашиваем.
+ */
+@Composable
+private fun RequestNotificationsPermissionOnce() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return@LaunchedEffect
+        val prefs = context.getSharedPreferences(NOTIFICATIONS_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)) return@LaunchedEffect
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
+        runCatching { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    }
+}
+
+private const val NOTIFICATIONS_PREFS = "ui_prefs"
+private const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
 
 /**
  * D-pad правила R3/R4:

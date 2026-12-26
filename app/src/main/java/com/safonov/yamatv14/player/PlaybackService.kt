@@ -1,6 +1,8 @@
 package com.safonov.yamatv14.player
 
 import android.content.Intent
+import android.view.KeyEvent
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -16,6 +18,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionResult
+import com.safonov.yamatv14.AppContainer
 import com.safonov.yamatv14.YamAtvApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -35,6 +40,12 @@ import java.io.IOException
  * (≤ [AudioCache.MAX_BYTES], LRU) и повторно берутся из него. Пока трек играет,
  * следующий трек очереди предзагружается в кэш целиком; при паузе, остановке или
  * смене трека предзагрузка отменяется.
+ *
+ * Медиа-кнопки (пульт, гарнитура, Bluetooth, уведомление-плеер) обрабатываются через
+ * [MediaSession.Callback]: Next/Prev идут через [PlayerController], чтобы Next в Волне
+ * отправлял feedback `skip` и подгружал следующую порцию, а повтор/перемешивание работали
+ * так же, как кнопки в приложении. Play/Pause/Stop передаются стандартному обработчику
+ * Media3 (ExoPlayer), аудиофокус и becoming-noisy — настройками ExoPlayer.
  */
 class PlaybackService : MediaSessionService() {
 
@@ -47,9 +58,12 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var prefetchDataSource: DataSource? = null
 
+    private val appContainer: AppContainer
+        get() = (application as YamAtvApp).container
+
     override fun onCreate() {
         super.onCreate()
-        val container = (application as YamAtvApp).container
+        val container = appContainer
 
         val audioCache = runCatching {
             SimpleCache(
@@ -97,7 +111,9 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = MediaSession.Builder(this, player)
+            .setCallback(MediaSessionCallback())
+            .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -107,6 +123,96 @@ class PlaybackService : MediaSessionService() {
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }
+    }
+
+    /** Внешние команды и медиа-кнопки (пульт, гарнитура, Bluetooth, уведомление-плеер). */
+    private inner class MediaSessionCallback : MediaSession.Callback {
+        override fun onPlayerCommandRequest(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            playerCommand: Int
+        ): Int = when (playerCommand) {
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
+                requestExternalNext()
+                SessionResult.RESULT_ERROR_NOT_SUPPORTED
+            }
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
+                requestExternalPrevious()
+                SessionResult.RESULT_ERROR_NOT_SUPPORTED
+            }
+            else -> SessionResult.RESULT_SUCCESS
+        }
+
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            intent: Intent
+        ): Boolean {
+            val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                ?: return false
+            if (event.action != KeyEvent.ACTION_DOWN) return false
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    requestExternalNext()
+                    true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    requestExternalPrevious()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    /**
+     * Next с медиа-кнопки или уведомления: в Волне — feedback `skip`, переход к следующему
+     * треку (в конце очереди — добор порции) и подгрузка следующей порции заранее; в
+     * остальных очередях — обычный next из [PlayerController] (повтор и шаффл учитываются).
+     */
+    private fun requestExternalNext() {
+        val playerController = appContainer.player
+        val state = playerController.state.value
+        if (state.queue.isEmpty()) return
+        if (state.kind != QueueKind.WAVE) {
+            playerController.next()
+            return
+        }
+        serviceScope.launch {
+            val current = playerController.state.value.currentTrack ?: return@launch
+            runCatching { appContainer.repository.waveSkip(current.id) }
+            val latest = playerController.state.value
+            if (latest.currentIndex < latest.queue.lastIndex) {
+                playerController.next()
+            } else {
+                val fresh = runCatching { appContainer.repository.waveMore() }.getOrNull().orEmpty()
+                if (fresh.isNotEmpty()) {
+                    playerController.appendTracks(fresh)
+                    playerController.next()
+                }
+            }
+            preloadWaveIfNearEnd()
+        }
+    }
+
+    private fun requestExternalPrevious() {
+        val playerController = appContainer.player
+        if (playerController.state.value.queue.isEmpty()) return
+        playerController.previous()
+    }
+
+    /** Подгрузка следующей порции Волны, когда до конца очереди осталось не больше 2 треков. */
+    private suspend fun preloadWaveIfNearEnd() {
+        // Даём MediaController обновить состояние после перехода, затем смотрим позицию в очереди.
+        delay(WAVE_STATE_SETTLE_MS)
+        val playerController = appContainer.player
+        val state = playerController.state.value
+        if (state.kind != QueueKind.WAVE || state.queue.isEmpty()) return
+        if (state.queue.lastIndex - state.currentIndex > WAVE_PRELOAD_THRESHOLD) return
+        val fresh = runCatching { appContainer.repository.waveMore() }.getOrNull().orEmpty()
+        if (fresh.isNotEmpty()) playerController.appendTracks(fresh)
     }
 
     /** Предзагрузка активна только во время воспроизведения: на паузе/остановке отменяется. */
@@ -171,6 +277,8 @@ class PlaybackService : MediaSessionService() {
 
     private companion object {
         const val PREFETCH_BUFFER_BYTES = 64 * 1024
+        const val WAVE_PRELOAD_THRESHOLD = 2
+        const val WAVE_STATE_SETTLE_MS = 500L
     }
 }
 
