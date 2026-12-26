@@ -49,7 +49,7 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
         rows += DemoRowData(
             id = "likes",
             title = "Мне нравится",
-            items = state.likedTracks.map { DemoItem(it.id, it.title, it.artist) }
+            items = state.likedTracks.map { DemoItem(it.id, it.title, it.artist, it.coverUri) }
         )
     }
     if (state.playlists.isNotEmpty()) {
@@ -57,7 +57,7 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
             id = "playlists",
             title = "Мои плейлисты",
             items = state.playlists.map {
-                DemoItem("${it.ownerUid}_${it.kind}", it.title, tracksLabel(it.trackCount))
+                DemoItem("${it.ownerUid}_${it.kind}", it.title, tracksLabel(it.trackCount), it.coverUri)
             }
         )
     }
@@ -66,7 +66,7 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
             id = "new",
             title = "Новинки",
             items = state.newAlbums.map {
-                DemoItem("album_${it.id}", it.title, albumSubtitle(it.artist, it.year))
+                DemoItem("album_${it.id}", it.title, albumSubtitle(it.artist, it.year), it.coverUri)
             }
         )
     }
@@ -74,7 +74,7 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
         rows += DemoRowData(
             id = "hits",
             title = "Хиты",
-            items = state.chartTracks.map { DemoItem(it.id, it.title, it.artist) }
+            items = state.chartTracks.map { DemoItem(it.id, it.title, it.artist, it.coverUri) }
         )
     }
     return rows

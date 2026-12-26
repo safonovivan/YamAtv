@@ -29,6 +29,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.safonov.yamatv14.ui.theme.Yam
 
 @Composable
@@ -205,7 +209,8 @@ fun DemoCard(
     title: String,
     subtitle: String,
     onClick: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coverUri: String? = null
 ) {
     Card(
         onClick = onClick,
@@ -228,12 +233,16 @@ fun DemoCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = title.take(1),
-                    color = Yam.TextPrimary,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Black
-                )
+                if (coverUri != null) {
+                    CoverImage(coverUri)
+                } else {
+                    Text(
+                        text = title.take(1),
+                        color = Yam.TextPrimary,
+                        fontSize = 38.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -260,7 +269,8 @@ fun TrackListItem(
     title: String,
     artist: String,
     onClick: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coverUri: String? = null
 ) {
     Card(
         onClick = onClick,
@@ -285,12 +295,16 @@ fun TrackListItem(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = title.take(1),
-                    color = Yam.TextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Black
-                )
+                if (coverUri != null) {
+                    CoverImage(coverUri)
+                } else {
+                    Text(
+                        text = title.take(1),
+                        color = Yam.TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
             }
             Spacer(Modifier.width(14.dp))
             Column {
@@ -312,6 +326,21 @@ fun TrackListItem(
             }
         }
     }
+}
+
+/** Обложка на месте буквенной заглушки: размеры и скругление задаёт вызывающий контейнер. */
+@Composable
+private fun CoverImage(uri: String) {
+    AsyncImage(
+        model = ImageRequest.Builder(LocalContext.current)
+            .data(uri)
+            .crossfade(true)
+            .size(480)
+            .build(),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize()
+    )
 }
 
 @Composable

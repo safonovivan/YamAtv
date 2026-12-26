@@ -25,7 +25,12 @@ import com.safonov.yamatv14.ui.focus.RowAnchorBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.theme.Yam
 
-data class DemoItem(val id: String, val title: String, val subtitle: String)
+data class DemoItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val coverUri: String? = null
+)
 
 data class DemoRowData(val id: String, val title: String, val items: List<DemoItem>)
 
@@ -88,6 +93,7 @@ fun DemoRow(
                     DemoCard(
                         title = item.title,
                         subtitle = item.subtitle,
+                        coverUri = item.coverUri,
                         onClick = { onItemClick(item) },
                         modifier = Modifier.focusTarget(
                             key = "$rowKey:${item.id}",

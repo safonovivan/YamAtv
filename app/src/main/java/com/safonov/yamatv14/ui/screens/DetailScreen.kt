@@ -112,6 +112,7 @@ fun DetailScreen(
                 TrackListItem(
                     title = track.title,
                     artist = track.artist,
+                    coverUri = track.coverUri,
                     onClick = { onTrackClick(track, key) },
                     modifier = Modifier
                         .padding(horizontal = RowPadding)

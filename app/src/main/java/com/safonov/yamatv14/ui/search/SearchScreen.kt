@@ -287,6 +287,7 @@ fun SearchScreen(
                         TrackListItem(
                             title = track.title,
                             artist = track.artist,
+                            coverUri = track.coverUri,
                             onClick = {
                                 viewModel.selectResult()
                                 editing = false

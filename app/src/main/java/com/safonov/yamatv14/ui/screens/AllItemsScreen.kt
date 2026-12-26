@@ -78,6 +78,7 @@ fun AllItemsScreen(
                 TrackListItem(
                     title = item.title,
                     artist = item.subtitle,
+                    coverUri = item.coverUri,
                     onClick = { onItemClick(item) },
                     modifier = Modifier
                         .padding(horizontal = RowPadding)
