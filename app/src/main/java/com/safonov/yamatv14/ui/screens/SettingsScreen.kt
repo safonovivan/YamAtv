@@ -15,10 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +41,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +50,8 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.data.settings.RowLimitStore
+import com.safonov.yamatv14.data.settings.nextRowLimit
 import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
@@ -53,6 +60,7 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
 private const val KEY_UPDATE = "settings:update"
+private const val KEY_ROW_LIMIT = "settings:rowLimit"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
 private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
@@ -70,6 +78,7 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = viewModel()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    val rowLimit by viewModel.rowLimit.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
     fun onUpdateAction() {
@@ -97,7 +106,12 @@ fun SettingsScreen(
     BackHandler(enabled = dialogOpen) { closeDialog() }
 
     Box(Modifier.fillMaxSize().background(Yam.Background)) {
-        Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(top = 24.dp)
+        ) {
             Column(Modifier.padding(horizontal = RowPadding)) {
                 Text(
                     text = AppSection.SETTINGS.label,
@@ -161,6 +175,48 @@ fun SettingsScreen(
                     fontSize = 15.sp
                 )
             }
+            Spacer(Modifier.height(20.dp))
+            Column(Modifier.padding(horizontal = RowPadding)) {
+                Text(
+                    text = "ГЛАВНАЯ",
+                    color = Yam.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Количество объектов в полосе",
+                    color = Yam.TextPrimary,
+                    fontSize = 15.sp
+                )
+                Text(
+                    text = "10–20, включая «Все»; остальное — на экране «Все»",
+                    color = Yam.TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            RowLimitCard(
+                limit = rowLimit,
+                onClick = { viewModel.setRowLimit(nextRowLimit(rowLimit)) },
+                onDecrease = { viewModel.setRowLimit(rowLimit - 1) },
+                onIncrease = { viewModel.setRowLimit(rowLimit + 1) },
+                modifier = Modifier
+                    .padding(horizontal = RowPadding)
+                    .focusTarget(
+                        key = KEY_ROW_LIMIT,
+                        slot = SLOT_CONTENT,
+                        coordinator = coordinator
+                    )
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
+                color = Yam.TextSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = RowPadding)
+            )
             Spacer(Modifier.height(20.dp))
             Column(Modifier.padding(horizontal = RowPadding)) {
                 Text(
@@ -273,6 +329,86 @@ private fun LogoutCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 color = Yam.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowLimitCard(
+    limit: Int,
+    onClick: () -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onDecrease()
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onIncrease()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Количество объектов в полосе",
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = if (limit > RowLimitStore.MIN_LIMIT) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = limit.toString(),
+                color = Yam.Accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(48.dp)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (limit < RowLimitStore.MAX_LIMIT) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
             )
         }
     }

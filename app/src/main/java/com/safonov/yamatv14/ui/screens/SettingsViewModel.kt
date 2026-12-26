@@ -36,6 +36,13 @@ sealed interface UpdateUiState {
  */
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = (application as YamAtvApp).container.updates
+    private val rowLimitStore = (application as YamAtvApp).container.rowLimit
+    val rowLimit: StateFlow<Int> = rowLimitStore.limit
+
+    fun setRowLimit(value: Int) {
+        rowLimitStore.setLimit(value)
+    }
+
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
     private val _cacheSizeBytes = MutableStateFlow(0L)

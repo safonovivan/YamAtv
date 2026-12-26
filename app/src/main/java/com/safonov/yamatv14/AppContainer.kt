@@ -5,6 +5,7 @@ import com.safonov.yamatv14.data.api.YandexApi
 import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.history.SearchHistoryStore
 import com.safonov.yamatv14.data.repo.MusicRepository
+import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateRepository
 import com.safonov.yamatv14.player.PlayerController
@@ -16,6 +17,7 @@ class AppContainer(context: Context) {
     var authStore: AuthStore = AuthStore(appContext)
     val api = YandexApi()
     val searchHistory = SearchHistoryStore(appContext)
+    val rowLimit = RowLimitStore(appContext)
     val updates = UpdateRepository()
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
     val streamResolver: StreamResolver by lazy {

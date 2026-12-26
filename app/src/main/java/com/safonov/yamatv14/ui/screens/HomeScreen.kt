@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.data.settings.rowItemsShown
 import com.safonov.yamatv14.ui.components.BigActionCard
 import com.safonov.yamatv14.ui.components.DemoItem
 import com.safonov.yamatv14.ui.components.DemoRow
@@ -39,8 +40,6 @@ import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.home.HomeUiState
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
-
-internal const val HOME_ROW_LIMIT = 15
 
 /** Полосы Главной: лайки, плейлисты, новинки (альбомы) и чарт. */
 internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
@@ -105,6 +104,7 @@ fun HomeScreen(
     account: AuthAccount?,
     accountError: String?,
     rows: List<DemoRowData>,
+    rowLimit: Int,
     waveTuning: WaveTuning,
     waveLoading: Boolean,
     waveError: String?,
@@ -219,7 +219,7 @@ fun HomeScreen(
                 items(rows, key = { it.id }) { row ->
                     DemoRow(
                         title = row.title,
-                        items = row.items.take(HOME_ROW_LIMIT),
+                        items = row.items.take(rowItemsShown(rowLimit, hasSeeAll = true)),
                         rowKey = "home:row:${row.id}",
                         slot = slot,
                         coordinator = coordinator,

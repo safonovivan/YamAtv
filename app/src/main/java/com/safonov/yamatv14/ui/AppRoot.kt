@@ -168,6 +168,7 @@ private fun AuthorizedRoot(
     val tuningError by homeViewModel.tuningError.collectAsStateWithLifecycle()
     val likeError by homeViewModel.likeError.collectAsStateWithLifecycle()
     val homeRows = remember(homeState) { buildHomeRows(homeState) }
+    val rowLimit by container.rowLimit.limit.collectAsStateWithLifecycle()
     val detailViewModel: DetailViewModel = viewModel()
     val detailState by detailViewModel.state.collectAsStateWithLifecycle()
     val player = container.player
@@ -591,6 +592,7 @@ private fun AuthorizedRoot(
                                 account = account,
                                 accountError = accountError,
                                 rows = homeRows,
+                                rowLimit = rowLimit,
                                 waveTuning = homeState.waveTuning,
                                 waveLoading = waveLoading,
                                 waveError = waveError,
