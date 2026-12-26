@@ -52,7 +52,8 @@ data class PlayerState(
     val durationMs: Long = 0L,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val shuffleEnabled: Boolean = false,
-    val kind: QueueKind = QueueKind.OTHER
+    val kind: QueueKind = QueueKind.OTHER,
+    val error: String? = null
 ) {
     val supportsRepeatShuffle: Boolean get() = kind.supportsRepeatShuffle
 }

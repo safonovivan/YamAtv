@@ -54,6 +54,7 @@ fun PlayerOverlay(
     liked: Boolean = false,
     likeError: String? = null,
     notice: String? = null,
+    playerError: String? = null,
     showWaveSettings: Boolean = false,
     showRepeatShuffle: Boolean = false,
     isPlaying: Boolean = false,
@@ -136,6 +137,14 @@ fun PlayerOverlay(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = notice,
+                    color = Yam.Love,
+                    fontSize = 13.sp
+                )
+            }
+            if (playerError != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = playerError,
                     color = Yam.Love,
                     fontSize = 13.sp
                 )

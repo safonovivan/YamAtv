@@ -625,6 +625,7 @@ private fun AuthorizedRoot(
                     } ?: false,
                     likeError = likeError,
                     notice = waveNotice,
+                    playerError = livePlayerState.error,
                     showWaveSettings = livePlayerState.kind == QueueKind.WAVE && liveTrack != null,
                     showRepeatShuffle = livePlayerState.supportsRepeatShuffle && liveTrack != null,
                     isPlaying = livePlayerState.isPlaying,

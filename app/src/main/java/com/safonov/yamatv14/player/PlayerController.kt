@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -47,6 +48,9 @@ class PlayerController(
     private var shuffleEnabled = false
     private var repeatMode = RepeatMode.OFF
     private var currentIndex = 0
+    private var consecutiveErrors = 0
+    private var errorMessage: String? = null
+    private var errorClearJob: Job? = null
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -54,6 +58,14 @@ class PlayerController(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             publish()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) consecutiveErrors = 0
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            handlePlayerError(error)
         }
     }
 
@@ -92,6 +104,7 @@ class PlayerController(
                 shuffleEnabled = false
                 repeatMode = RepeatMode.OFF
                 currentIndex = index
+                clearErrorState()
                 mediaController.setMediaItems(tracks.map(::toMediaItem), index, 0L)
                 mediaController.setRepeatMode(Player.REPEAT_MODE_OFF)
                 mediaController.prepare()
@@ -128,6 +141,7 @@ class PlayerController(
             mediaController.pause()
             saveState()
         } else {
+            clearErrorState()
             if (mediaController.playbackState == Player.STATE_IDLE) mediaController.prepare()
             mediaController.play()
             saveState()
@@ -145,6 +159,7 @@ class PlayerController(
             repeatMode == RepeatMode.ALL || repeatMode == RepeatMode.ONE -> 0
             else -> return
         }
+        clearErrorState()
         mediaController.seekTo(target, 0L)
         mediaController.play()
         publish()
@@ -161,6 +176,7 @@ class PlayerController(
             repeatMode == RepeatMode.ALL || repeatMode == RepeatMode.ONE -> count - 1
             else -> return
         }
+        clearErrorState()
         mediaController.seekTo(target, 0L)
         mediaController.play()
         publish()
@@ -203,6 +219,7 @@ class PlayerController(
         shuffleEnabled = !shuffleEnabled
         queue = newQueue
         currentIndex = newIndex
+        clearErrorState()
         mediaController.setMediaItems(newQueue.map(::toMediaItem), newIndex, position)
         mediaController.setRepeatMode(repeatMode.toExoRepeatMode())
         mediaController.prepare()
@@ -214,6 +231,7 @@ class PlayerController(
     /** Остановить воспроизведение и очистить сохранённое состояние (выход из аккаунта). */
     fun stopAndClear() {
         pendingAction = null
+        clearErrorState()
         val mediaController = controller
         mediaController?.stop()
         mediaController?.clearMediaItems()
@@ -288,6 +306,60 @@ class PlayerController(
         }
     }
 
+    private fun handlePlayerError(error: PlaybackException) {
+        val mediaController = controller ?: return
+        val reason = describePlaybackError(error.errorCode, error)
+        val mcIndex = mediaController.currentMediaItemIndex
+        val index = if (mcIndex in queue.indices) {
+            mcIndex
+        } else {
+            currentIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        }
+        val track = queue.getOrNull(index)
+        consecutiveErrors += 1
+        val limitReached = isErrorLimitReached(consecutiveErrors)
+        val nextIndex = if (limitReached) null else nextIndexAfterError(index, queue.size, repeatMode)
+        if (limitReached || nextIndex == null) {
+            errorClearJob?.cancel()
+            errorMessage = playbackStoppedMessage(reason, afterSeries = limitReached)
+            mediaController.pause()
+            publish()
+            return
+        }
+        if (!mediaController.playWhenReady) {
+            // Воспроизведение не запущено пользователем (пауза, восстановление после
+            // перезапуска): не начинаем следующий трек сами, только объясняем ошибку.
+            errorClearJob?.cancel()
+            errorMessage = unavailableReasonMessage(track?.title, reason)
+            publish()
+            return
+        }
+        showTransientError(unavailableTrackMessage(track?.title))
+        mediaController.seekTo(nextIndex, 0L)
+        mediaController.prepare()
+        mediaController.play()
+        publish()
+    }
+
+    private fun showTransientError(message: String) {
+        errorClearJob?.cancel()
+        errorMessage = message
+        errorClearJob = scope.launch {
+            delay(SKIP_MESSAGE_VISIBLE_MS)
+            if (errorMessage == message) {
+                errorMessage = null
+                publish()
+            }
+        }
+    }
+
+    private fun clearErrorState() {
+        errorClearJob?.cancel()
+        errorClearJob = null
+        errorMessage = null
+        consecutiveErrors = 0
+    }
+
     private fun publish() {
         val mediaController = controller
         if (mediaController == null) {
@@ -315,7 +387,8 @@ class PlayerController(
             durationMs = duration,
             repeatMode = repeatMode,
             shuffleEnabled = shuffleEnabled,
-            kind = kind
+            kind = kind,
+            error = errorMessage
         )
     }
 
