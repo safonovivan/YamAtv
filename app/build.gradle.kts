@@ -44,8 +44,8 @@ android {
         applicationId = "com.safonov.yamatv14"
         minSdk = 29
         targetSdk = 34
-        versionCode = 93
-        versionName = "0.4.33"
+        versionCode = 94
+        versionName = "0.4.34"
     }
 
     signingConfigs {

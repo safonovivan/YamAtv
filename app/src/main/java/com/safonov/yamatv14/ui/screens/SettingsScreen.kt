@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
@@ -47,6 +50,7 @@ import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
+private const val KEY_UPDATE = "settings:update"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
 private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
@@ -61,6 +65,19 @@ fun SettingsScreen(
     onLogout: () -> Unit
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
+    val viewModel: SettingsViewModel = viewModel()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+
+    fun onUpdateAction() {
+        when (val state = updateState) {
+            is UpdateUiState.Idle, is UpdateUiState.UpToDate -> viewModel.checkUpdates()
+            is UpdateUiState.Checking, is UpdateUiState.Downloading -> Unit
+            is UpdateUiState.Available -> viewModel.downloadUpdate()
+            is UpdateUiState.Downloaded -> viewModel.installUpdate()
+            is UpdateUiState.Failed ->
+                if (state.release != null) viewModel.downloadUpdate() else viewModel.checkUpdates()
+        }
+    }
 
     fun openDialog() {
         dialogOpen = true
@@ -124,7 +141,46 @@ fun SettingsScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(20.dp))
+            Column(Modifier.padding(horizontal = RowPadding)) {
+                Text(
+                    text = "ОБНОВЛЕНИЯ",
+                    color = Yam.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Установлена версия ${viewModel.currentVersion}",
+                    color = Yam.TextPrimary,
+                    fontSize = 15.sp
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            UpdateCard(
+                label = updateActionLabel(updateState),
+                onClick = { onUpdateAction() },
+                modifier = Modifier
+                    .padding(horizontal = RowPadding)
+                    .focusTarget(
+                        key = KEY_UPDATE,
+                        slot = SLOT_CONTENT,
+                        coordinator = coordinator,
+                        exitsLeft = true
+                    )
+            )
+            Spacer(Modifier.height(6.dp))
+            val status = updateStatusText(updateState)
+            if (status != null) {
+                Text(
+                    text = status,
+                    color = if (updateState is UpdateUiState.Failed) Yam.Love else Yam.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = RowPadding)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             LogoutCard(
                 onClick = { openDialog() },
                 modifier = Modifier
@@ -136,7 +192,7 @@ fun SettingsScreen(
                         exitsLeft = true
                     )
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "Выход очищает токен и возвращает экран входа",
                 color = Yam.TextSecondary,
@@ -200,6 +256,71 @@ private fun LogoutCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+@Composable
+private fun UpdateCard(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                tint = Yam.Accent,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = label,
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+private fun updateActionLabel(state: UpdateUiState): String = when (state) {
+    is UpdateUiState.Idle, is UpdateUiState.UpToDate -> "Проверить обновления"
+    is UpdateUiState.Checking -> "Проверка обновлений…"
+    is UpdateUiState.Available -> "Скачать обновление ${state.release.versionName}"
+    is UpdateUiState.Downloading -> state.progress?.let { "Скачивание… $it%" } ?: "Скачивание…"
+    is UpdateUiState.Downloaded -> "Установить обновление ${state.release.versionName}"
+    is UpdateUiState.Failed ->
+        state.release?.let { "Скачать обновление ${it.versionName}" } ?: "Проверить обновления"
+}
+
+private fun updateStatusText(state: UpdateUiState): String? = when (state) {
+    is UpdateUiState.Idle -> "Проверка и скачивание — только по кнопке"
+    is UpdateUiState.Checking -> "Запрашиваем последний релиз на GitHub…"
+    is UpdateUiState.UpToDate -> "Установлена последняя версия"
+    is UpdateUiState.Available ->
+        "Доступно обновление ${state.release.versionName} (${state.release.versionCode})"
+    is UpdateUiState.Downloading -> "Скачиваем APK с GitHub…"
+    is UpdateUiState.Downloaded -> state.hint ?: "Файл скачан — нажмите «Установить»"
+    is UpdateUiState.Failed -> state.message
 }
 
 @Composable
