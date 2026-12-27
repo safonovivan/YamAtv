@@ -99,6 +99,21 @@ class PlayerStateStoreTest {
     }
 
     @Test
+    fun refreshedWaveQueue_keepsCurrentFirstAndDropsDuplicates() {
+        val current = track("2")
+        val fresh = listOf(track("2"), track("3"), track("1"), track("3"), track("4"))
+        val refreshed = refreshedWaveQueue(current, fresh)
+        assertEquals(listOf("2", "3", "1", "4"), refreshed.map { it.id })
+        assertEquals(current, refreshed.first())
+    }
+
+    @Test
+    fun refreshedWaveQueue_withoutCurrent_usesFreshTracks() {
+        val refreshed = refreshedWaveQueue(null, listOf(track("7"), track("7"), track("8")))
+        assertEquals(listOf("7", "8"), refreshed.map { it.id })
+    }
+
+    @Test
     fun shuffledAroundCurrent_keepsCurrentFirstAndAllTracks() {
         val current = track("2")
         val others = listOf(track("1"), track("3"), track("4"), track("5"))

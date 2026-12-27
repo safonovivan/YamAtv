@@ -136,6 +136,30 @@ class PlayerController(
         saveState()
     }
 
+    /**
+     * Замена очереди Волны после применения новых настроек (P9-02): текущий трек
+     * продолжает играть с той же позиции, следующие треки — свежая порция Волны.
+     */
+    fun replaceWaveQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val mediaController = controller ?: return
+        if (kind != QueueKind.WAVE) return
+        val currentTrack = queue.getOrNull(currentIndex)
+        val newQueue = refreshedWaveQueue(currentTrack, tracks)
+        if (newQueue.isEmpty()) return
+        val position = mediaController.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = mediaController.playWhenReady
+        queue = newQueue
+        originalQueue = newQueue
+        currentIndex = 0
+        clearErrorState()
+        mediaController.setMediaItems(newQueue.map(::toMediaItem), 0, position)
+        mediaController.prepare()
+        mediaController.playWhenReady = wasPlaying
+        publish()
+        saveState()
+    }
+
     fun togglePlayPause() {
         val mediaController = controller ?: return
         if (mediaController.isPlaying) {
@@ -417,6 +441,18 @@ class PlayerController(
                     .build()
             )
             .build()
+}
+
+/**
+ * Очередь Волны после применения новых настроек: текущий трек остаётся первым,
+ * далее — свежая порция без дублей и без повтора текущего трека.
+ */
+internal fun refreshedWaveQueue(current: Track?, fresh: List<Track>): List<Track> {
+    val result = ArrayList<Track>(fresh.size + 1)
+    if (current != null) result.add(current)
+    val known = result.mapTo(mutableSetOf()) { it.id }
+    fresh.forEach { track -> if (known.add(track.id)) result.add(track) }
+    return result
 }
 
 private fun RepeatMode.toExoRepeatMode(): Int = when (this) {

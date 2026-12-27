@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -146,10 +145,8 @@ fun WaveTuningDialog(
                 }
             )
             Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
+            // Без fillMaxWidth: иначе диалог растягивается на всю ширину экрана (P9-02).
+            Row(modifier = Modifier.align(Alignment.End)) {
                 ApplyButton(
                     coordinator = coordinator,
                     onClick = { onApply(pending) }

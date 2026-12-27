@@ -48,6 +48,7 @@ import com.safonov.yamatv14.YamAtvApp
 import com.safonov.yamatv14.data.api.UnauthorizedException
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.model.Track
+import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.player.QueueKind
 import com.safonov.yamatv14.ui.auth.AuthScreen
 import com.safonov.yamatv14.ui.components.DemoItem
@@ -223,6 +224,7 @@ private fun AuthorizedRoot(
     var detailOrigin by remember { mutableStateOf<String?>(null) }
     var waveLoading by remember { mutableStateOf(false) }
     var waveLoadingMore by remember { mutableStateOf(false) }
+    var waveRefreshInFlight by remember { mutableStateOf(false) }
     var waveError by remember { mutableStateOf<String?>(null) }
     var waveNotice by remember { mutableStateOf<String?>(null) }
     var waveSettingsOpen by remember { mutableStateOf(false) }
@@ -300,14 +302,14 @@ private fun AuthorizedRoot(
 
         fun preloadWaveIfNeeded() {
             val st = player.state.value
-            if (st.kind != QueueKind.WAVE || waveLoadingMore) return
+            if (st.kind != QueueKind.WAVE || waveLoadingMore || waveRefreshInFlight) return
             if (st.queue.lastIndex - st.currentIndex > WAVE_PRELOAD_THRESHOLD) return
             waveLoadingMore = true
             scope.launch {
                 val result = runCatching { repository.waveMore() }
                 waveLoadingMore = false
                 result.onSuccess { fresh ->
-                    if (fresh.isNotEmpty()) {
+                    if (fresh.isNotEmpty() && !waveRefreshInFlight) {
                         player.appendTracks(fresh)
                         waveNotice = null
                     }
@@ -315,6 +317,37 @@ private fun AuthorizedRoot(
                     waveNotice = error.message?.takeIf { it.isNotBlank() }
                         ?: "Не удалось догрузить Волну"
                 }
+            }
+        }
+
+        fun refreshWaveAfterTuning() {
+            val st = player.state.value
+            if (st.kind != QueueKind.WAVE || st.queue.isEmpty() || st.currentTrack == null) return
+            if (waveRefreshInFlight) return
+            waveRefreshInFlight = true
+            scope.launch {
+                val result = runCatching { repository.waveQueue() }
+                waveRefreshInFlight = false
+                result.onSuccess { tracks ->
+                    if (tracks.isNotEmpty() && player.state.value.kind == QueueKind.WAVE) {
+                        player.replaceWaveQueue(tracks)
+                        waveNotice = null
+                    }
+                }.onFailure { error ->
+                    waveNotice = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Настройки сохранены, но обновить Волну не удалось"
+                }
+            }
+        }
+
+        /**
+         * Применение настроек Волны (P9-02): сохранение на сервере, закрытие диалога и
+         * немедленное обновление очереди уже играющей Волны под новые настройки.
+         */
+        fun applyWaveTuning(tuning: WaveTuning) {
+            homeViewModel.applyTuning(tuning) {
+                closeWaveSettings()
+                refreshWaveAfterTuning()
             }
         }
 
@@ -699,9 +732,7 @@ private fun AuthorizedRoot(
                     tuning = homeState.waveTuning,
                     error = tuningError,
                     coordinator = coordinator,
-                    onApply = { tuning ->
-                        homeViewModel.applyTuning(tuning) { closeWaveSettings() }
-                    },
+                    onApply = { tuning -> applyWaveTuning(tuning) },
                     onClearError = homeViewModel::clearTuningError
                 )
             }

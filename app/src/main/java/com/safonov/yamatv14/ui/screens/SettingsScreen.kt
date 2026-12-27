@@ -119,13 +119,18 @@ fun SettingsScreen(
     }
 
     val listState = rememberLazyListState()
-    val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
-    val bringSpec = remember(marginPx, listState, coordinator) {
+    val density = LocalDensity.current
+    val marginPx = with(density) { RowPadding.toPx() }
+    // Под «Выйти из аккаунта» есть подпись: при фокусе на карточке снизу держим запас,
+    // чтобы подпись и нижний отступ списка оставались видны (замечание P9-03).
+    val logoutBottomPx = with(density) { (RowPadding + 28.dp).toPx() }
+    val bringSpec = remember(marginPx, logoutBottomPx, listState, coordinator) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
             topKeys = setOf(KEY_CACHE_LIMIT),
             coordinator = coordinator,
-            listState = listState
+            listState = listState,
+            bottomMarginByKey = mapOf(KEY_LOGOUT to logoutBottomPx)
         )
     }
     LaunchedEffect(Unit) {

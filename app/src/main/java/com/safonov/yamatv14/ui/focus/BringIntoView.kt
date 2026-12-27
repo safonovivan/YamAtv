@@ -26,26 +26,30 @@ class MarginBringIntoViewSpec(private val marginPx: Float) : BringIntoViewSpec {
  * - обычные элементы — с запасом marginPx от краёв;
  * - если фокус на верхнем элементе списка (topKeys — первый ряд верхнего блока),
  *   список докручивается до самого верха (показывая заголовок) тем же самым движением
- *   bring-into-view, что и обычная прокрутка: без отдельной анимации, задержек и рывков.
+ *   bring-into-view, что и обычная прокрутка: без отдельной анимации, задержек и рывков;
+ * - для элементов с подписью снизу (bottomMarginByKey) снизу держится увеличенный запас.
  */
 class VerticalBringIntoViewSpec(
     private val marginPx: Float,
     private val topKeys: Set<String>,
     private val coordinator: FocusCoordinator,
     private val listState: LazyListState? = null,
-    private val gridState: LazyGridState? = null
+    private val gridState: LazyGridState? = null,
+    private val bottomMarginByKey: Map<String, Float> = emptyMap()
 ) : BringIntoViewSpec {
     @Suppress("DEPRECATION")
     override val scrollAnimationSpec: AnimationSpec<Float> =
         spring(dampingRatio = 1f, stiffness = 350f)
 
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        if (coordinator.currentKey in topKeys) {
+        val key = coordinator.currentKey
+        if (key in topKeys) {
             val distance = distanceToTop()
             if (distance > 1f) return -distance
         }
         distanceToRowTitle(offset)?.let { return it }
-        return marginScrollDistance(offset, size, containerSize, marginPx)
+        val bottomMargin = bottomMarginByKey[key] ?: marginPx
+        return marginScrollDistance(offset, size, containerSize, marginPx, bottomMargin)
     }
 
     /**
@@ -133,10 +137,11 @@ private fun marginScrollDistance(
     offset: Float,
     size: Float,
     containerSize: Float,
-    marginPx: Float
+    marginPx: Float,
+    bottomMarginPx: Float = marginPx
 ): Float {
     val start = marginPx
-    val end = containerSize - marginPx
+    val end = containerSize - bottomMarginPx
     return when {
         offset < start && offset + size > end -> 0f
         offset < start -> offset - start
