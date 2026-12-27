@@ -22,6 +22,7 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionResult
 import com.safonov.yamatv14.AppContainer
 import com.safonov.yamatv14.YamAtvApp
+import com.safonov.yamatv14.data.settings.AudioQuality
 import com.safonov.yamatv14.data.settings.CacheLimitStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +58,9 @@ class PlaybackService : MediaSessionService() {
     private var cacheDataSourceFactory: CacheDataSource.Factory? = null
     private var databaseProvider: StandaloneDatabaseProvider? = null
     private var lastCacheLimitMb: Int = CacheLimitStore.DEFAULT_LIMIT_MB
+    private var lastAudioQuality: AudioQuality = AudioQuality.AUTO
     private var cacheLimitJob: Job? = null
+    private var qualityJob: Job? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var prefetchJob: Job? = null
     private var prefetchTrackId: String? = null
@@ -72,6 +75,7 @@ class PlaybackService : MediaSessionService() {
         val container = appContainer
 
         lastCacheLimitMb = container.cacheLimit.limitMb.value
+        lastAudioQuality = container.audioQuality.quality.value
         cache = createCache(lastCacheLimitMb)
         val player = createPlayer(cache)
 
@@ -86,6 +90,18 @@ class PlaybackService : MediaSessionService() {
                 if (limitMb != lastCacheLimitMb) {
                     lastCacheLimitMb = limitMb
                     recreatePlayerForCacheLimit()
+                }
+            }
+        }
+
+        // P10-02: смена качества применяется сразу — Uri треков (и ключ кэша) получают
+        // новое качество, StreamResolver выбирает поток по нему; кэш остаётся общим,
+        // поэтому варианты разного качества не подменяют друг друга.
+        qualityJob = serviceScope.launch {
+            container.audioQuality.quality.collect { quality ->
+                if (quality != lastAudioQuality) {
+                    lastAudioQuality = quality
+                    recreatePlayerForQuality()
                 }
             }
         }
@@ -117,10 +133,13 @@ class PlaybackService : MediaSessionService() {
         val resolving = ResolvingDataSource.Factory(upstream) { dataSpec ->
             val trackId = dataSpec.uri.lastPathSegment
                 ?: throw IOException("Некорректный адрес трека")
-            val url = container.streamResolver.resolveBlocking(trackId)
+            val qualityWire = dataSpec.uri.getQueryParameter("q")
+                ?.takeIf { it.isNotBlank() } ?: AudioQuality.AUTO.wire
+            // Качество в URI: резолвер и кэш обязаны знать, какой вариант запрошен.
+            val url = container.streamResolver.resolveBlocking(trackId, AudioQuality.fromWire(qualityWire))
             dataSpec.buildUpon()
                 .setUri(url)
-                .setKey("yamatv-track-$trackId")
+                .setKey("yamatv-track-$trackId-q-$qualityWire")
                 .build()
         }
         val cacheFactory = audioCache?.let { audioCache ->
@@ -178,6 +197,40 @@ class PlaybackService : MediaSessionService() {
             newPlayer.prepare()
             newPlayer.playWhenReady = playWhenReady
         }
+        session.setPlayer(newPlayer)
+    }
+
+    /**
+     * Применяет новое качество к уже играющей очереди: пересоздаёт ExoPlayer под той же
+     * MediaSession с новыми Uri треков (качество в URI), сохраняя очередь, позицию,
+     * повтор и playWhenReady. Кэш SimpleCache не пересоздаётся — ключи разные.
+     */
+    private fun recreatePlayerForQuality() {
+        val session = mediaSession ?: return
+        val oldPlayer = session.player
+        if (oldPlayer.mediaItemCount == 0) return
+        val items = ArrayList<MediaItem>(oldPlayer.mediaItemCount)
+        for (index in 0 until oldPlayer.mediaItemCount) {
+            val item = oldPlayer.getMediaItemAt(index)
+            val currentUri = item.localConfiguration?.uri?.toString()
+            val trackId = item.mediaId.takeIf { it.isNotBlank() }
+                ?: currentUri?.substringAfterLast('/')?.substringBefore('?')
+                ?: continue
+            items.add(item.buildUpon().setUri(trackUri(trackId, lastAudioQuality.wire)).build())
+        }
+        if (items.isEmpty()) return
+        val index = oldPlayer.currentMediaItemIndex.coerceIn(0, items.lastIndex)
+        val position = oldPlayer.currentPosition.coerceAtLeast(0L)
+        val playWhenReady = oldPlayer.playWhenReady
+        val repeatMode = oldPlayer.repeatMode
+
+        cancelPrefetch()
+        runCatching { oldPlayer.release() }
+        val newPlayer = createPlayer(cache)
+        newPlayer.setMediaItems(items, index, position)
+        newPlayer.setRepeatMode(repeatMode)
+        newPlayer.prepare()
+        newPlayer.playWhenReady = playWhenReady
         session.setPlayer(newPlayer)
     }
 
@@ -302,12 +355,13 @@ class PlaybackService : MediaSessionService() {
         if (prefetchTrackId == nextTrackId && prefetchJob?.isActive == true) return
         cancelPrefetch()
         prefetchTrackId = nextTrackId
-        prefetchJob = serviceScope.launch(Dispatchers.IO) { prefetch(factory!!, nextTrackId) }
+        val qualityWire = appContainer.audioQuality.quality.value.wire
+        prefetchJob = serviceScope.launch(Dispatchers.IO) { prefetch(factory!!, nextTrackId, qualityWire) }
     }
 
     /** Читает следующий трек через тот же CacheDataSource: данные ложатся в кэш целиком. */
-    private suspend fun prefetch(factory: CacheDataSource.Factory, trackId: String) {
-        val dataSpec = DataSpec.Builder().setUri(trackUri(trackId)).build()
+    private suspend fun prefetch(factory: CacheDataSource.Factory, trackId: String, qualityWire: String) {
+        val dataSpec = DataSpec.Builder().setUri(trackUri(trackId, qualityWire)).build()
         val dataSource = factory.createDataSource()
         prefetchDataSource = dataSource
         runCatching {
@@ -333,6 +387,8 @@ class PlaybackService : MediaSessionService() {
         cancelPrefetch()
         cacheLimitJob?.cancel()
         cacheLimitJob = null
+        qualityJob?.cancel()
+        qualityJob = null
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null

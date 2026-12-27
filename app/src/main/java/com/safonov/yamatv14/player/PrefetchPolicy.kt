@@ -1,7 +1,15 @@
 package com.safonov.yamatv14.player
 
-/** URI трека для медиа-элемента, кэша и резолвера потока. */
-internal fun trackUri(trackId: String): String = "yamatv://track/$trackId"
+import com.safonov.yamatv14.data.settings.AudioQuality
+
+/**
+ * URI трека для медиа-элемента, кэша и резолвера потока.
+ * Качество входит в URI, поэтому кэш аудио хранит варианты разного качества отдельно (P10-02).
+ */
+internal fun trackUri(
+    trackId: String,
+    qualityWire: String = AudioQuality.AUTO.wire
+): String = "yamatv://track/$trackId?q=$qualityWire"
 
 /**
  * Индекс следующего трека для предзагрузки в кэш: вперёд по очереди; на последнем —

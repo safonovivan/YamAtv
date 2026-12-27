@@ -13,6 +13,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.safonov.yamatv14.data.model.Track
+import com.safonov.yamatv14.data.settings.AudioQuality
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +33,8 @@ import kotlin.random.Random
 class PlayerController(
     context: Context,
     private val random: Random = Random.Default,
-    private val onTrackPlayed: ((Track) -> Unit)? = null
+    private val onTrackPlayed: ((Track) -> Unit)? = null,
+    private val qualityProvider: () -> AudioQuality = { AudioQuality.AUTO }
 ) {
     private val appContext = context.applicationContext
     private val stateStore = PlayerStateStore(appContext)
@@ -450,7 +452,7 @@ class PlayerController(
     private fun toMediaItem(track: Track): MediaItem =
         MediaItem.Builder()
             .setMediaId(track.id)
-            .setUri(trackUri(track.id))
+            .setUri(trackUri(track.id, qualityProvider().wire))
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)

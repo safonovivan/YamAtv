@@ -6,6 +6,8 @@ import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.history.PlayHistoryStore
 import com.safonov.yamatv14.data.history.SearchHistoryStore
 import com.safonov.yamatv14.data.repo.MusicRepository
+import com.safonov.yamatv14.data.settings.AudioQuality
+import com.safonov.yamatv14.data.settings.AudioQualityStore
 import com.safonov.yamatv14.data.settings.CacheLimitStore
 import com.safonov.yamatv14.data.settings.HistoryLimitStore
 import com.safonov.yamatv14.data.settings.RowLimitStore
@@ -24,15 +26,24 @@ class AppContainer(context: Context) {
     val historyLimit = HistoryLimitStore(appContext)
     val rowLimit = RowLimitStore(appContext)
     val cacheLimit = CacheLimitStore(appContext)
+    val audioQuality = AudioQualityStore(appContext)
     val updates = UpdateRepository()
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
     val streamResolver: StreamResolver by lazy {
-        StreamResolver(api = api, tokenProvider = { authStore.getToken() })
+        StreamResolver(
+            api = api,
+            tokenProvider = { authStore.getToken() },
+            qualityProvider = { audioQuality.quality.value }
+        )
     }
     val player: PlayerController by lazy {
-        PlayerController(appContext) { track ->
-            val uid = authStore.getAccount()?.uid ?: 0L
-            if (uid > 0) playHistory.record(uid, track, historyLimit.limit.value)
-        }
+        PlayerController(
+            context = appContext,
+            onTrackPlayed = { track ->
+                val uid = authStore.getAccount()?.uid ?: 0L
+                if (uid > 0) playHistory.record(uid, track, historyLimit.limit.value)
+            },
+            qualityProvider = { audioQuality.quality.value }
+        )
     }
 }

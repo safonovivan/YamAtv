@@ -1,6 +1,7 @@
 package com.safonov.yamatv14.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -33,7 +34,10 @@ class PrefetchPolicyTest {
     }
 
     @Test
-    fun trackUri_usesTrackId() {
-        assertEquals("yamatv://track/12345", trackUri("12345"))
+    fun trackUri_usesTrackIdAndQuality() {
+        assertEquals("yamatv://track/12345?q=auto", trackUri("12345"))
+        assertEquals("yamatv://track/12345?q=economy", trackUri("12345", "economy"))
+        assertEquals("yamatv://track/12345?q=standard", trackUri("12345", "standard"))
+        assertNotEquals(trackUri("12345", "auto"), trackUri("12345", "economy"))
     }
 }

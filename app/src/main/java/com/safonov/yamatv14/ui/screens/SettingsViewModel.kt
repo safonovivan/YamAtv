@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.safonov.yamatv14.BuildConfig
 import com.safonov.yamatv14.YamAtvApp
 import com.safonov.yamatv14.player.AudioCache
+import com.safonov.yamatv14.data.settings.AudioQuality
 import com.safonov.yamatv14.data.update.UpdateRelease
 import com.safonov.yamatv14.data.update.hasUpdate
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setHistoryLimit(value: Int) {
         historyLimitStore.setLimit(value)
         container.playHistory.trim(historyLimitStore.limit.value)
+    }
+
+    private val audioQualityStore = container.audioQuality
+    val audioQuality: StateFlow<AudioQuality> = audioQualityStore.quality
+
+    fun setAudioQuality(value: AudioQuality) {
+        audioQualityStore.setQuality(value)
     }
 
     private val cacheLimitStore = container.cacheLimit

@@ -61,7 +61,10 @@ import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.history.clampHistoryLimit
 import com.safonov.yamatv14.data.history.nextHistoryLimit
 import com.safonov.yamatv14.data.history.shiftHistoryLimit
+import com.safonov.yamatv14.data.settings.AudioQuality
 import com.safonov.yamatv14.data.settings.RowLimitStore
+import com.safonov.yamatv14.data.settings.nextAudioQuality
+import com.safonov.yamatv14.data.settings.shiftAudioQuality
 import com.safonov.yamatv14.data.settings.cacheLimitLabel
 import com.safonov.yamatv14.data.settings.nextCacheLimitMb
 import com.safonov.yamatv14.data.settings.nextRowLimit
@@ -79,6 +82,7 @@ private const val KEY_UPDATE = "settings:update"
 private const val KEY_CACHE_LIMIT = "settings:cacheLimit"
 private const val KEY_ROW_LIMIT = "settings:rowLimit"
 private const val KEY_HISTORY_LIMIT = "settings:historyLimit"
+private const val KEY_AUDIO_QUALITY = "settings:audioQuality"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
 private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
@@ -99,6 +103,7 @@ fun SettingsScreen(
     val cacheLimitMb by viewModel.cacheLimitMb.collectAsStateWithLifecycle()
     val rowLimit by viewModel.rowLimit.collectAsStateWithLifecycle()
     val historyLimit by viewModel.historyLimit.collectAsStateWithLifecycle()
+    val audioQuality by viewModel.audioQuality.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
     fun onUpdateAction() {
@@ -244,6 +249,56 @@ fun SettingsScreen(
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_CACHE_LIMIT,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator
+                                )
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "◀ ▶ — изменить, OK — следующее значение",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = RowPadding)
+                        )
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+                item(key = "audioQualityInfo") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "КАЧЕСТВО ЗВУКА",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Качество воспроизведения",
+                                color = Yam.TextPrimary,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "Авто — лучший вариант; Высокое, Стандарт и Эконом — ниже битрейт",
+                                color = Yam.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "audioQuality") {
+                    Column {
+                        AudioQualityCard(
+                            quality = audioQuality,
+                            onClick = { viewModel.setAudioQuality(nextAudioQuality(audioQuality)) },
+                            onDecrease = { viewModel.setAudioQuality(shiftAudioQuality(audioQuality, -1)) },
+                            onIncrease = { viewModel.setAudioQuality(shiftAudioQuality(audioQuality, 1)) },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_AUDIO_QUALITY,
                                     slot = SLOT_CONTENT,
                                     coordinator = coordinator
                                 )
@@ -652,6 +707,86 @@ private fun RowLimitCard(
 
 private val HISTORY_LIMIT_MIN = 50
 private val HISTORY_LIMIT_MAX = 100
+
+@Composable
+private fun AudioQualityCard(
+    quality: AudioQuality,
+    onClick: () -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onDecrease()
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onIncrease()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Качество звука",
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = if (quality != AudioQuality.entries.first()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = quality.label,
+                color = Yam.Accent,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(110.dp)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (quality != AudioQuality.entries.last()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
 
 @Composable
 private fun HistoryLimitCard(
