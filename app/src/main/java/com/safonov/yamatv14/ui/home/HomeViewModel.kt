@@ -50,6 +50,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val likesInFlight = mutableSetOf<String>()
     private var likeErrorJob: Job? = null
     private var likesRefreshJob: Job? = null
+    private var tuningSaveInFlight = false
 
     fun load(uid: Long, force: Boolean = false) {
         if (uid <= 0) return
@@ -114,18 +115,38 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _toast.value = null
     }
 
-    fun setTuning(tuning: WaveTuning) {
+    /**
+     * Применение настроек Волны из диалога (P9-02): сохраняет выбранные параметры на сервере
+     * и вызывает [onSuccess] только при успехе; при ошибке настройки не меняются.
+     */
+    fun applyTuning(tuning: WaveTuning, onSuccess: () -> Unit) {
         val previous = _state.value.waveTuning
-        if (previous == tuning) return
         _tuningError.value = null
-        _state.update { it.copy(waveTuning = tuning) }
+        if (previous == tuning) {
+            onSuccess()
+            return
+        }
+        if (tuningSaveInFlight) return
+        tuningSaveInFlight = true
         viewModelScope.launch {
-            runCatching { repository.setWaveTuning(tuning) }.onFailure { error ->
-                _state.update { it.copy(waveTuning = previous) }
-                _tuningError.value = error.message?.takeIf { it.isNotBlank() }
+            try {
+                repository.setWaveTuning(tuning)
+                _state.update { it.copy(waveTuning = tuning) }
+                tuningSaveInFlight = false
+                onSuccess()
+            } catch (e: CancellationException) {
+                tuningSaveInFlight = false
+                throw e
+            } catch (e: Exception) {
+                tuningSaveInFlight = false
+                _tuningError.value = e.message?.takeIf { it.isNotBlank() }
                     ?: "Настройки Волны не сохранились"
             }
         }
+    }
+
+    fun clearTuningError() {
+        _tuningError.value = null
     }
 
     /** Оптимистичный лайк/анлайк текущего трека с откатом при ошибке. */

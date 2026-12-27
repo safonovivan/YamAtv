@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +46,7 @@ import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.theme.Yam
 
 private const val SLOT_WAVE_DIALOG = "overlay:wave"
+private const val KEY_APPLY = "wave:apply"
 
 private fun optionKey(group: String, wire: String): String = "wave:$group:$wire"
 
@@ -51,7 +55,8 @@ fun WaveTuningDialog(
     tuning: WaveTuning,
     error: String?,
     coordinator: FocusCoordinator,
-    onTuningChange: (WaveTuning) -> Unit
+    onApply: (WaveTuning) -> Unit,
+    onClearError: () -> Unit = {}
 ) {
     val rows = remember {
         listOf(
@@ -60,19 +65,25 @@ fun WaveTuningDialog(
             WaveLanguage.entries.map { optionKey("language", it.wire) }
         )
     }
+    var pending by remember(tuning) { mutableStateOf(tuning) }
     val initialKey = remember { optionKey("diversity", tuning.diversity.wire) }
-    LaunchedEffect(Unit) { coordinator.request(initialKey) }
+    val applyReturnKey = optionKey("language", pending.language.wire)
+    LaunchedEffect(Unit) {
+        coordinator.request(initialKey)
+        onClearError()
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.72f))
-            .onPreviewKeyEvent { event -> handleWaveDpad(event, coordinator, rows) },
+            .onPreviewKeyEvent { event ->
+                handleWaveDpad(event, coordinator, rows, KEY_APPLY, applyReturnKey)
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .width(1180.dp)
                 .background(Yam.Surface, RoundedCornerShape(18.dp))
                 .padding(horizontal = 32.dp, vertical = 26.dp)
         ) {
@@ -84,7 +95,7 @@ fun WaveTuningDialog(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Выбор сохраняется сразу. Back — закрыть.",
+                text = "Выберите параметры и нажмите «Применить». Back — без изменений.",
                 color = Yam.TextSecondary,
                 fontSize = 14.sp
             )
@@ -97,33 +108,94 @@ fun WaveTuningDialog(
                 title = "Разнообразие",
                 group = "diversity",
                 options = WaveDiversity.entries,
-                selected = tuning.diversity,
+                selected = pending.diversity,
                 wireOf = { it.wire },
                 labelOf = { it.label },
                 coordinator = coordinator,
-                onSelect = { onTuningChange(tuning.copy(diversity = it)) }
+                onSelect = {
+                    pending = pending.copy(diversity = it)
+                    onClearError()
+                }
             )
             Spacer(Modifier.height(14.dp))
             TuningRow(
                 title = "Настроение",
                 group = "mood",
                 options = WaveMood.entries,
-                selected = tuning.mood,
+                selected = pending.mood,
                 wireOf = { it.wire },
                 labelOf = { it.label },
                 coordinator = coordinator,
-                onSelect = { onTuningChange(tuning.copy(mood = it)) }
+                onSelect = {
+                    pending = pending.copy(mood = it)
+                    onClearError()
+                }
             )
             Spacer(Modifier.height(14.dp))
             TuningRow(
                 title = "Язык",
                 group = "language",
                 options = WaveLanguage.entries,
-                selected = tuning.language,
+                selected = pending.language,
                 wireOf = { it.wire },
                 labelOf = { it.label },
                 coordinator = coordinator,
-                onSelect = { onTuningChange(tuning.copy(language = it)) }
+                onSelect = {
+                    pending = pending.copy(language = it)
+                    onClearError()
+                }
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                ApplyButton(
+                    coordinator = coordinator,
+                    onClick = { onApply(pending) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApplyButton(
+    coordinator: FocusCoordinator,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .height(48.dp)
+            .focusTarget(key = KEY_APPLY, slot = SLOT_WAVE_DIALOG, coordinator = coordinator),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Accent.copy(alpha = 0.22f),
+            focusedContainerColor = Yam.Accent.copy(alpha = 0.36f)
+        ),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(2.dp, Yam.Accent),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Применить",
+                color = Yam.TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -214,10 +286,22 @@ private fun TuningChip(
 private fun handleWaveDpad(
     event: KeyEvent,
     coordinator: FocusCoordinator,
-    rows: List<List<String>>
+    rows: List<List<String>>,
+    applyKey: String,
+    applyReturnKey: String
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val current = coordinator.currentKey ?: return false
+    if (current == applyKey) {
+        return when (event.key) {
+            Key.DirectionUp -> {
+                coordinator.focusNow(applyReturnKey)
+                true
+            }
+            Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> true
+            else -> false
+        }
+    }
     var rowIndex = -1
     var colIndex = -1
     rows.forEachIndexed { r, keys ->
@@ -248,6 +332,8 @@ private fun handleWaveDpad(
             if (rowIndex < rows.lastIndex) {
                 val target = rows[rowIndex + 1]
                 coordinator.focusNow(target[colIndex.coerceAtMost(target.lastIndex)])
+            } else {
+                coordinator.focusNow(applyKey)
             }
             true
         }

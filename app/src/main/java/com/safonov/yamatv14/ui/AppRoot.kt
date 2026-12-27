@@ -699,7 +699,10 @@ private fun AuthorizedRoot(
                     tuning = homeState.waveTuning,
                     error = tuningError,
                     coordinator = coordinator,
-                    onTuningChange = homeViewModel::setTuning
+                    onApply = { tuning ->
+                        homeViewModel.applyTuning(tuning) { closeWaveSettings() }
+                    },
+                    onClearError = homeViewModel::clearTuningError
                 )
             }
         }
