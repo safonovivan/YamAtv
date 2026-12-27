@@ -103,11 +103,19 @@ class RowAnchorBringIntoViewSpec(
     override val scrollAnimationSpec: AnimationSpec<Float> =
         spring(dampingRatio = 1f, stiffness = 350f)
 
-    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
-        offset < marginPx -> offset - marginPx
-        offset > anchorPx -> offset - anchorPx
-        else -> 0f
-    }
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        rowAnchorScrollDistance(offset, marginPx, anchorPx)
+}
+
+/**
+ * Дистанция скролла для якорной полосы/ленты: до якорной колонки фокус ходит свободно
+ * (offset между marginPx и anchorPx), дальше полоса едет под фокусом, удерживая элемент
+ * в якорной колонке; у начала — с запасом marginPx.
+ */
+internal fun rowAnchorScrollDistance(offset: Float, marginPx: Float, anchorPx: Float): Float = when {
+    offset < marginPx -> offset - marginPx
+    offset > anchorPx -> offset - anchorPx
+    else -> 0f
 }
 
 /**

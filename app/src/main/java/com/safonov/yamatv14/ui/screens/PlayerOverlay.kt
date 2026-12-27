@@ -1,9 +1,13 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@file:OptIn(
+    androidx.tv.material3.ExperimentalTvMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
 
 package com.safonov.yamatv14.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +40,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -47,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +68,28 @@ import coil.request.ImageRequest
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.player.RepeatMode
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import com.safonov.yamatv14.ui.focus.RowAnchorBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
 /** Префикс focusKey карточек очереди на экране плеера (`player:queue:<index>`). */
 internal const val PLAYER_QUEUE_KEY_PREFIX = "player:queue:"
+
+/** Якорная колонка ленты очереди: 3-я видимая (0-based 2), как у полос Главной. */
+internal const val QUEUE_ANCHOR_COLUMN_INDEX = 2
+private val QUEUE_CARD_WIDTH = 190.dp
+private val QUEUE_CARD_SPACING = 12.dp
+private val QUEUE_ROW_PADDING = 24.dp
+
+/**
+ * Номер первого видимого элемента ленты очереди, при котором текущий трек стоит в якорной
+ * 3-й колонке (если слева есть хотя бы 2 трека; у начала — 0, без сдвига).
+ */
+internal fun queueScrollTarget(
+    currentIndex: Int,
+    anchorColumnIndex: Int = QUEUE_ANCHOR_COLUMN_INDEX
+): Int = (currentIndex - anchorColumnIndex).coerceAtLeast(0)
 
 /**
  * Экран плеера в эталонном виде YamAtv14: обложка 260 dp слева от трека и исполнителя,
@@ -106,9 +129,18 @@ fun PlayerOverlay(
     val slot = "overlay:player"
     val queueState = rememberLazyListState()
     val hasQueue = currentTrack != null && queue.isNotEmpty()
+    val density = LocalDensity.current
+    val queueMarginPx = with(density) { QUEUE_ROW_PADDING.toPx() }
+    val queueAnchorPx = with(density) {
+        (QUEUE_ROW_PADDING + (QUEUE_CARD_WIDTH + QUEUE_CARD_SPACING) * QUEUE_ANCHOR_COLUMN_INDEX).toPx()
+    }
+    val queueSpec = remember(queueMarginPx, queueAnchorPx) {
+        RowAnchorBringIntoViewSpec(queueMarginPx, queueAnchorPx)
+    }
     LaunchedEffect(currentIndex) {
         if (hasQueue && currentIndex in queue.indices) {
-            queueState.scrollToItem(currentIndex)
+            // Вариант B (P8-01): текущий трек — в якорной 3-й колонке, если слева есть 2 трека.
+            queueState.scrollToItem(queueScrollTarget(currentIndex))
         }
     }
 
@@ -387,23 +419,25 @@ fun PlayerOverlay(
                     modifier = Modifier.padding(horizontal = 40.dp)
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    state = queueState,
-                    modifier = Modifier.fillMaxWidth().height(112.dp),
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    itemsIndexed(queue, key = { index, item -> "$index:${item.id}" }) { index, item ->
-                        QueueCard(
-                            track = item,
-                            selected = index == currentIndex,
-                            onClick = { onSelectQueue(index) },
-                            modifier = Modifier.focusTarget(
-                                key = "$PLAYER_QUEUE_KEY_PREFIX$index",
-                                slot = slot,
-                                coordinator = coordinator
+                CompositionLocalProvider(LocalBringIntoViewSpec provides queueSpec) {
+                    LazyRow(
+                        state = queueState,
+                        modifier = Modifier.fillMaxWidth().height(112.dp),
+                        contentPadding = PaddingValues(horizontal = QUEUE_ROW_PADDING),
+                        horizontalArrangement = Arrangement.spacedBy(QUEUE_CARD_SPACING)
+                    ) {
+                        itemsIndexed(queue, key = { index, item -> "$index:${item.id}" }) { index, item ->
+                            QueueCard(
+                                track = item,
+                                selected = index == currentIndex,
+                                onClick = { onSelectQueue(index) },
+                                modifier = Modifier.focusTarget(
+                                    key = "$PLAYER_QUEUE_KEY_PREFIX$index",
+                                    slot = slot,
+                                    coordinator = coordinator
+                                )
                             )
-                        )
+                        }
                     }
                 }
             } else {
@@ -486,7 +520,7 @@ private fun QueueCard(
     val shape = RoundedCornerShape(10.dp)
     Card(
         onClick = onClick,
-        modifier = modifier.width(190.dp).height(108.dp),
+        modifier = modifier.width(QUEUE_CARD_WIDTH).height(108.dp),
         shape = CardDefaults.shape(shape),
         colors = CardDefaults.colors(
             containerColor = if (selected) Yam.Accent.copy(alpha = 0.13f) else Yam.Surface,
