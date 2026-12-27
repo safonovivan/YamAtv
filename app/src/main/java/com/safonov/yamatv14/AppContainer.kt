@@ -3,9 +3,11 @@ package com.safonov.yamatv14
 import android.content.Context
 import com.safonov.yamatv14.data.api.YandexApi
 import com.safonov.yamatv14.data.auth.AuthStore
+import com.safonov.yamatv14.data.history.PlayHistoryStore
 import com.safonov.yamatv14.data.history.SearchHistoryStore
 import com.safonov.yamatv14.data.repo.MusicRepository
 import com.safonov.yamatv14.data.settings.CacheLimitStore
+import com.safonov.yamatv14.data.settings.HistoryLimitStore
 import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateRepository
@@ -18,6 +20,8 @@ class AppContainer(context: Context) {
     var authStore: AuthStore = AuthStore(appContext)
     val api = YandexApi()
     val searchHistory = SearchHistoryStore(appContext)
+    val playHistory = PlayHistoryStore(appContext)
+    val historyLimit = HistoryLimitStore(appContext)
     val rowLimit = RowLimitStore(appContext)
     val cacheLimit = CacheLimitStore(appContext)
     val updates = UpdateRepository()
@@ -25,5 +29,10 @@ class AppContainer(context: Context) {
     val streamResolver: StreamResolver by lazy {
         StreamResolver(api = api, tokenProvider = { authStore.getToken() })
     }
-    val player: PlayerController by lazy { PlayerController(appContext) }
+    val player: PlayerController by lazy {
+        PlayerController(appContext) { track ->
+            val uid = authStore.getAccount()?.uid ?: 0L
+            if (uid > 0) playHistory.record(uid, track, historyLimit.limit.value)
+        }
+    }
 }

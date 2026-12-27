@@ -35,15 +35,25 @@ sealed interface UpdateUiState {
  * Автопроверок нет — только по нажатию кнопки.
  */
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = (application as YamAtvApp).container.updates
-    private val rowLimitStore = (application as YamAtvApp).container.rowLimit
+    private val container = (application as YamAtvApp).container
+    private val repository = container.updates
+    private val rowLimitStore = container.rowLimit
     val rowLimit: StateFlow<Int> = rowLimitStore.limit
 
     fun setRowLimit(value: Int) {
         rowLimitStore.setLimit(value)
     }
 
-    private val cacheLimitStore = (application as YamAtvApp).container.cacheLimit
+    private val historyLimitStore = container.historyLimit
+    val historyLimit: StateFlow<Int> = historyLimitStore.limit
+
+    /** Меняет лимит локальной истории (50–100, шаг 10) и подрезает уже сохранённые записи. */
+    fun setHistoryLimit(value: Int) {
+        historyLimitStore.setLimit(value)
+        container.playHistory.trim(historyLimitStore.limit.value)
+    }
+
+    private val cacheLimitStore = container.cacheLimit
     val cacheLimitMb: StateFlow<Int> = cacheLimitStore.limitMb
 
     fun setCacheLimitMb(value: Int) {

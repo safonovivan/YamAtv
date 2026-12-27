@@ -60,6 +60,7 @@ fun SectionScreen(
         )
         AppSection.HISTORY -> HistoryScreen(
             coordinator = coordinator,
+            uid = account?.uid ?: 0L,
             onTrackClick = onOpenHistoryTrack
         )
         AppSection.GENRES -> GenresScreen(

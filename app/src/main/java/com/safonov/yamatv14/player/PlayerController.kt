@@ -31,7 +31,8 @@ import kotlin.random.Random
  */
 class PlayerController(
     context: Context,
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    private val onTrackPlayed: ((Track) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val stateStore = PlayerStateStore(appContext)
@@ -50,6 +51,7 @@ class PlayerController(
     private var repeatMode = RepeatMode.OFF
     private var currentIndex = 0
     private var consecutiveErrors = 0
+    private var lastPlayedTrackId: String? = null
     private var errorMessage: String? = null
     private var errorClearJob: Job? = null
 
@@ -58,6 +60,7 @@ class PlayerController(
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            reportPlayedTrack()
             publish()
         }
 
@@ -105,11 +108,13 @@ class PlayerController(
                 shuffleEnabled = false
                 repeatMode = RepeatMode.OFF
                 currentIndex = index
+                lastPlayedTrackId = null
                 clearErrorState()
                 mediaController.setMediaItems(tracks.map(::toMediaItem), index, 0L)
                 mediaController.setRepeatMode(Player.REPEAT_MODE_OFF)
                 mediaController.prepare()
                 mediaController.play()
+                reportPlayedTrack()
                 publish()
                 saveState()
             }
@@ -156,6 +161,7 @@ class PlayerController(
         mediaController.setMediaItems(newQueue.map(::toMediaItem), 0, position)
         mediaController.prepare()
         mediaController.playWhenReady = wasPlaying
+        reportPlayedTrack()
         publish()
         saveState()
     }
@@ -278,6 +284,7 @@ class PlayerController(
         shuffleEnabled = false
         repeatMode = RepeatMode.OFF
         currentIndex = 0
+        lastPlayedTrackId = null
         stateStore.clear()
         publish()
     }
@@ -388,6 +395,17 @@ class PlayerController(
                 publish()
             }
         }
+    }
+
+    /** Сообщает о треке, который начал играть (P10-01 — локальная история воспроизведения). */
+    private fun reportPlayedTrack() {
+        val mediaController = controller ?: return
+        if (!mediaController.isPlaying) return
+        val index = mediaController.currentMediaItemIndex
+        val track = queue.getOrNull(index) ?: return
+        if (track.id == lastPlayedTrackId) return
+        lastPlayedTrackId = track.id
+        onTrackPlayed?.invoke(track)
     }
 
     private fun clearErrorState() {

@@ -58,6 +58,9 @@ import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.data.history.clampHistoryLimit
+import com.safonov.yamatv14.data.history.nextHistoryLimit
+import com.safonov.yamatv14.data.history.shiftHistoryLimit
 import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.settings.cacheLimitLabel
 import com.safonov.yamatv14.data.settings.nextCacheLimitMb
@@ -75,6 +78,7 @@ import com.safonov.yamatv14.ui.theme.Yam
 private const val KEY_UPDATE = "settings:update"
 private const val KEY_CACHE_LIMIT = "settings:cacheLimit"
 private const val KEY_ROW_LIMIT = "settings:rowLimit"
+private const val KEY_HISTORY_LIMIT = "settings:historyLimit"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
 private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
@@ -94,6 +98,7 @@ fun SettingsScreen(
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val cacheLimitMb by viewModel.cacheLimitMb.collectAsStateWithLifecycle()
     val rowLimit by viewModel.rowLimit.collectAsStateWithLifecycle()
+    val historyLimit by viewModel.historyLimit.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
     fun onUpdateAction() {
@@ -289,6 +294,56 @@ fun SettingsScreen(
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_ROW_LIMIT,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator
+                                )
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = RowPadding)
+                        )
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+                item(key = "historyInfo") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "ИСТОРИЯ",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Локальная история воспроизведения",
+                                color = Yam.TextPrimary,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "Только треки, которые играли в приложении; 50–100, шаг 10",
+                                color = Yam.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "historyLimit") {
+                    Column {
+                        HistoryLimitCard(
+                            limit = historyLimit,
+                            onClick = { viewModel.setHistoryLimit(nextHistoryLimit(historyLimit)) },
+                            onDecrease = { viewModel.setHistoryLimit(shiftHistoryLimit(historyLimit, -1)) },
+                            onIncrease = { viewModel.setHistoryLimit(shiftHistoryLimit(historyLimit, 1)) },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_HISTORY_LIMIT,
                                     slot = SLOT_CONTENT,
                                     coordinator = coordinator
                                 )
@@ -589,6 +644,90 @@ private fun RowLimitCard(
                 imageVector = Icons.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = if (limit < RowLimitStore.MAX_LIMIT) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+private val HISTORY_LIMIT_MIN = 50
+private val HISTORY_LIMIT_MAX = 100
+
+@Composable
+private fun HistoryLimitCard(
+    limit: Int,
+    onClick: () -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val normalized = clampHistoryLimit(limit)
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onDecrease()
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onIncrease()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Лимит истории",
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = if (normalized > HISTORY_LIMIT_MIN) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = normalized.toString(),
+                color = Yam.Accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(64.dp)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (normalized < HISTORY_LIMIT_MAX) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
                 modifier = Modifier.size(28.dp)
             )
         }
