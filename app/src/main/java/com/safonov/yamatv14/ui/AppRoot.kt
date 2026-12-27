@@ -483,6 +483,10 @@ private fun AuthorizedRoot(
             originOnBack = originKey
             nestedPage = null
             allRowId = row.id
+            // P9-01: при каждом входе в «Все» с Главной начинаем список с первого элемента.
+            // Сбрасываем только сохранённое состояние списка; возврат из открытого из «Все»
+            // плейлиста/плеера идёт без openAll и по-прежнему возвращает фокус на исходный элемент.
+            stateHolder.removeState("all:${row.id}")
             val firstKey = "all:${row.id}:${row.items.first().id}"
             coordinator.request(firstKey, fallback = firstKey)
         }
