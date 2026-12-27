@@ -8,6 +8,7 @@ import com.safonov.yamatv14.data.model.Album
 import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -40,9 +41,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _likeError = MutableStateFlow<String?>(null)
     val likeError: StateFlow<String?> = _likeError.asStateFlow()
 
+    /** Одноразовое сообщение для тоста на экране (результат обновления «Мне нравится»). */
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
+
     private var loadedUid: Long = 0L
     private val likesInFlight = mutableSetOf<String>()
     private var likeErrorJob: Job? = null
+    private var likesRefreshJob: Job? = null
 
     fun load(uid: Long, force: Boolean = false) {
         if (uid <= 0) return
@@ -75,6 +81,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /**
+     * Принудительное обновление только списка «Мне нравится» (долгий OK на «Все» этой полосы).
+     * Остальные блоки Главной не перезагружаются; при ошибке список остаётся прежним.
+     */
+    fun refreshLikes(uid: Long) {
+        if (uid <= 0) return
+        if (likesRefreshJob?.isActive == true) return
+        likesRefreshJob = viewModelScope.launch {
+            val result = try {
+                Result.success(repository.likedTracks(uid))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            val outcome = likesRefreshResult(_state.value.likedTracks, result)
+            _state.update { it.copy(likedTracks = outcome.tracks) }
+            _toast.value = outcome.toast
+        }
+    }
+
+    /** Забирает показанный тост, чтобы не показать его повторно. */
+    fun consumeToast() {
+        _toast.value = null
     }
 
     fun setTuning(tuning: WaveTuning) {
@@ -129,3 +161,23 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+internal const val LIKES_REFRESH_OK = "Список «Мне нравится» обновлён"
+internal const val LIKES_REFRESH_FAILED = "Не удалось обновить «Мне нравится»"
+
+internal data class LikesRefreshOutcome(val tracks: List<Track>, val toast: String)
+
+/** Результат обновления «Мне нравится»: при успехе — новый список, при ошибке — прежний и текст тоста. */
+internal fun likesRefreshResult(
+    current: List<Track>,
+    result: Result<List<Track>>
+): LikesRefreshOutcome = result.fold(
+    onSuccess = { LikesRefreshOutcome(it, LIKES_REFRESH_OK) },
+    onFailure = { error ->
+        val reason = error.message?.takeIf { it.isNotBlank() }
+        LikesRefreshOutcome(
+            tracks = current,
+            toast = if (reason != null) "$LIKES_REFRESH_FAILED: $reason" else LIKES_REFRESH_FAILED
+        )
+    }
+)

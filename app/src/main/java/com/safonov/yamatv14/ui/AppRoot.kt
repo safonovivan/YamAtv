@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -167,6 +168,7 @@ private fun AuthorizedRoot(
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val tuningError by homeViewModel.tuningError.collectAsStateWithLifecycle()
     val likeError by homeViewModel.likeError.collectAsStateWithLifecycle()
+    val homeToast by homeViewModel.toast.collectAsStateWithLifecycle()
     val homeRows = remember(homeState) { buildHomeRows(homeState) }
     val rowLimit by container.rowLimit.limit.collectAsStateWithLifecycle()
     val detailViewModel: DetailViewModel = viewModel()
@@ -193,6 +195,22 @@ private fun AuthorizedRoot(
     LaunchedEffect(account?.uid) {
         val uid = account?.uid ?: 0L
         if (uid > 0) homeViewModel.load(uid)
+    }
+
+    // Тост с результатом ручного обновления «Мне нравится» (P7-01).
+    LaunchedEffect(homeToast) {
+        val message = homeToast ?: return@LaunchedEffect
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        homeViewModel.consumeToast()
+    }
+
+    // Если после обновления «Мне нравится» список опустел и полоса исчезла с фокусом на ней —
+    // возвращаем фокус на первый элемент Главной (N-07).
+    LaunchedEffect(homeRows) {
+        val key = coordinator.currentKey
+        if (key != null && key.startsWith("home:row:likes:") && homeRows.none { it.id == "likes" }) {
+            coordinator.request(AppSection.HOME.firstFocusKey)
+        }
     }
 
     var section by rememberSaveable { mutableStateOf(AppSection.HOME) }
@@ -602,6 +620,9 @@ private fun AuthorizedRoot(
                                 onOpenAll = { rowId, origin ->
                                     val row = homeRows.firstOrNull { it.id == rowId }
                                     if (row != null) openAll(row, origin)
+                                },
+                                onRefreshLikes = {
+                                    homeViewModel.refreshLikes(account?.uid ?: 0L)
                                 },
                                 onOpenItem = { rowId, item, originKey ->
                                     openItem(rowId, item, originKey)
