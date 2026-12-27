@@ -299,18 +299,21 @@ class PlaybackService : MediaSessionService() {
         val playerController = appContainer.player
         val state = playerController.state.value
         if (state.queue.isEmpty()) return
-        if (state.kind != QueueKind.WAVE) {
+        if (state.kind != QueueKind.WAVE && state.kind != QueueKind.ROTOR) {
             playerController.next()
             return
         }
         serviceScope.launch {
             val current = playerController.state.value.currentTrack ?: return@launch
-            runCatching { appContainer.repository.waveSkip(current.id) }
+            if (state.kind == QueueKind.WAVE) runCatching { appContainer.repository.waveSkip(current.id) }
             val latest = playerController.state.value
             if (latest.currentIndex < latest.queue.lastIndex) {
                 playerController.next()
             } else {
-                val fresh = runCatching { appContainer.repository.waveMore() }.getOrNull().orEmpty()
+                val fresh = runCatching {
+                    if (state.kind == QueueKind.ROTOR) appContainer.repository.rotorMore()
+                    else appContainer.repository.waveMore()
+                }.getOrNull().orEmpty()
                 if (fresh.isNotEmpty()) {
                     playerController.appendTracks(fresh)
                     playerController.next()
@@ -332,9 +335,12 @@ class PlaybackService : MediaSessionService() {
         delay(WAVE_STATE_SETTLE_MS)
         val playerController = appContainer.player
         val state = playerController.state.value
-        if (state.kind != QueueKind.WAVE || state.queue.isEmpty()) return
+        if ((state.kind != QueueKind.WAVE && state.kind != QueueKind.ROTOR) || state.queue.isEmpty()) return
         if (state.queue.lastIndex - state.currentIndex > WAVE_PRELOAD_THRESHOLD) return
-        val fresh = runCatching { appContainer.repository.waveMore() }.getOrNull().orEmpty()
+        val fresh = runCatching {
+            if (state.kind == QueueKind.ROTOR) appContainer.repository.rotorMore()
+            else appContainer.repository.waveMore()
+        }.getOrNull().orEmpty()
         if (fresh.isNotEmpty()) playerController.appendTracks(fresh)
     }
 

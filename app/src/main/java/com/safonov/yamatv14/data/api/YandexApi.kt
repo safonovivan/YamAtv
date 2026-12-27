@@ -237,10 +237,12 @@ class YandexApi(
         return groups
     }
 
-    /** Ротор-сессия жанра: POST /rotor/session/new (seeds: genre:<id>, includeTracksInResponse). */
-    suspend fun genreSession(token: String, genreId: String): GenreSession {
+    /** Ротор-сессия по произвольным seeds (P10-06): POST /rotor/session/new. */
+    suspend fun rotorSession(token: String, seeds: List<String>): GenreSession {
+        val seedsArray = JSONArray()
+        seeds.forEach { seedsArray.put(it) }
         val body = JSONObject()
-            .put("seeds", JSONArray().put("genre:$genreId"))
+            .put("seeds", seedsArray)
             .put("includeTracksInResponse", true)
         val root = parseObject(
             network.execute(
@@ -253,6 +255,10 @@ class YandexApi(
         val sessionId = result?.optString("radioSessionId")?.takeIf { it.isNotBlank() }
         return GenreSession(parseSequence(root), sessionId)
     }
+
+    /** Ротор-сессия жанра: POST /rotor/session/new (seeds: genre:<id>, includeTracksInResponse). */
+    suspend fun genreSession(token: String, genreId: String): GenreSession =
+        rotorSession(token, listOf("genre:$genreId"))
 
     /**
      * Следующая порция треков ротор-сессии: POST /rotor/session/{radioSessionId}/tracks

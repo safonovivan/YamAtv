@@ -24,6 +24,7 @@ enum class RepeatMode(val wire: String, val label: String) {
 /** Источник очереди; повтор и перемешивание доступны только для «Мне нравится» и альбомов. */
 enum class QueueKind(val wire: String) {
     WAVE("wave"),
+    ROTOR("rotor"),
     LIKES("likes"),
     ALBUM("album"),
     PLAYLIST("playlist"),

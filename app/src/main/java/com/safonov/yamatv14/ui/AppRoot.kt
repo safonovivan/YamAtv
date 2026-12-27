@@ -49,6 +49,8 @@ import com.safonov.yamatv14.data.api.UnauthorizedException
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.data.rotor.RotorTheme
+import com.safonov.yamatv14.data.settings.WaveMode
 import com.safonov.yamatv14.player.QueueKind
 import com.safonov.yamatv14.ui.auth.AuthScreen
 import com.safonov.yamatv14.ui.components.DemoItem
@@ -172,6 +174,8 @@ private fun AuthorizedRoot(
     val homeToast by homeViewModel.toast.collectAsStateWithLifecycle()
     val homeRows = remember(homeState) { buildHomeRows(homeState) }
     val rowLimit by container.rowLimit.limit.collectAsStateWithLifecycle()
+    val waveMode by container.waveMode.mode.collectAsStateWithLifecycle()
+    val rotorSelection by container.rotorSelection.selection.collectAsStateWithLifecycle()
     val detailViewModel: DetailViewModel = viewModel()
     val detailState by detailViewModel.state.collectAsStateWithLifecycle()
     val player = container.player
@@ -228,9 +232,17 @@ private fun AuthorizedRoot(
     var waveError by remember { mutableStateOf<String?>(null) }
     var waveNotice by remember { mutableStateOf<String?>(null) }
     var waveSettingsOpen by remember { mutableStateOf(false) }
+    var rotorThemes by remember { mutableStateOf<List<RotorTheme>>(emptyList()) }
     val currentTrack = playerState.currentTrack
-    val queueIsWave = playerState.kind == QueueKind.WAVE
+    val queueIsWave = playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR
     val repository = container.repository
+
+    // P10-06: каталог тем ротора загружается в IO-потоке при включённом режиме «Ротор».
+    LaunchedEffect(waveMode) {
+        if (waveMode == WaveMode.ROTOR) {
+            rotorThemes = container.rotorCatalog.themes()
+        }
+    }
     val scope = rememberCoroutineScope()
     val stateHolder = rememberSaveableStateHolder()
 
@@ -302,11 +314,15 @@ private fun AuthorizedRoot(
 
         fun preloadWaveIfNeeded() {
             val st = player.state.value
-            if (st.kind != QueueKind.WAVE || waveLoadingMore || waveRefreshInFlight) return
+            val isWaveLike = st.kind == QueueKind.WAVE || st.kind == QueueKind.ROTOR
+            if (!isWaveLike || waveLoadingMore || waveRefreshInFlight) return
             if (st.queue.lastIndex - st.currentIndex > WAVE_PRELOAD_THRESHOLD) return
             waveLoadingMore = true
+            val kind = st.kind
             scope.launch {
-                val result = runCatching { repository.waveMore() }
+                val result = runCatching {
+                    if (kind == QueueKind.ROTOR) repository.rotorMore() else repository.waveMore()
+                }
                 waveLoadingMore = false
                 result.onSuccess { fresh ->
                     if (fresh.isNotEmpty() && !waveRefreshInFlight) {
@@ -315,7 +331,7 @@ private fun AuthorizedRoot(
                     }
                 }.onFailure { error ->
                     waveNotice = error.message?.takeIf { it.isNotBlank() }
-                        ?: "Не удалось догрузить Волну"
+                        ?: if (kind == QueueKind.ROTOR) "Не удалось догрузить Ротор" else "Не удалось догрузить Волну"
                 }
             }
         }
@@ -351,7 +367,7 @@ private fun AuthorizedRoot(
             }
         }
 
-        fun startWave() {
+        fun startClassicWave(openOverlay: Boolean) {
             if (waveLoading) return
             waveLoading = true
             waveError = null
@@ -365,12 +381,61 @@ private fun AuthorizedRoot(
                         waveNotice = null
                         waveSettingsOpen = false
                         player.play(tracks, 0, QueueKind.WAVE)
-                        openPlayer(AppSection.HOME.firstFocusKey)
+                        if (openOverlay) openPlayer(AppSection.HOME.firstFocusKey)
                     }
                 }.onFailure { error ->
                     waveError = error.message?.takeIf { it.isNotBlank() }
                         ?: "Не удалось запустить Волну. Попробуйте ещё раз."
                 }
+            }
+        }
+
+        /** Запуск Ротор-волны по выбранной теме (P10-06): seeds → очередь → воспроизведение. */
+        fun startRotorWave(theme: RotorTheme, openOverlay: Boolean) {
+            if (waveLoading) return
+            waveLoading = true
+            waveError = null
+            scope.launch {
+                val result = runCatching { repository.rotorQueue(theme.seeds) }
+                waveLoading = false
+                result.onSuccess { tracks ->
+                    if (tracks.isEmpty()) {
+                        waveError = "Не удалось запустить Ротор. Попробуйте ещё раз."
+                    } else {
+                        waveNotice = null
+                        waveSettingsOpen = false
+                        player.play(tracks, 0, QueueKind.ROTOR)
+                        if (openOverlay) openPlayer(AppSection.HOME.firstFocusKey)
+                    }
+                }.onFailure { error ->
+                    waveNotice = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось запустить Ротор. Попробуйте ещё раз."
+                }
+            }
+        }
+
+        fun startWave() {
+            val theme = if (waveMode == WaveMode.ROTOR) rotorSelection.activeRotorTheme else null
+            if (theme != null) {
+                startRotorWave(theme, openOverlay = true)
+            } else {
+                startClassicWave(openOverlay = true)
+            }
+        }
+
+        /** Выбор темы в списке ротора: закрепляем тему и сразу запускаем её в плеере. */
+        fun selectRotorTheme(theme: RotorTheme) {
+            container.rotorSelection.selectTheme(theme)
+            closeWaveSettings()
+            startRotorWave(theme, openOverlay = false)
+        }
+
+        /** «Классика волны» (разнообразие/настроение/язык — любое) из списка ротора. */
+        fun selectClassicWave() {
+            container.rotorSelection.selectClassic()
+            homeViewModel.applyTuning(WaveTuning()) {
+                closeWaveSettings()
+                startClassicWave(openOverlay = false)
             }
         }
 
@@ -384,14 +449,17 @@ private fun AuthorizedRoot(
             if (st.queue.isEmpty()) return
             val current = st.currentTrack ?: return
             waveNotice = null
-            if (st.kind != QueueKind.WAVE) {
+            val isWaveLike = st.kind == QueueKind.WAVE || st.kind == QueueKind.ROTOR
+            if (!isWaveLike) {
                 player.next()
                 return
             }
-            scope.launch {
-                runCatching { repository.waveSkip(current.id) }.onFailure { error ->
-                    waveNotice = error.message?.takeIf { it.isNotBlank() }
-                        ?: "Не удалось отправить пропуск"
+            if (st.kind == QueueKind.WAVE) {
+                scope.launch {
+                    runCatching { repository.waveSkip(current.id) }.onFailure { error ->
+                        waveNotice = error.message?.takeIf { it.isNotBlank() }
+                            ?: "Не удалось отправить пропуск"
+                    }
                 }
             }
             if (st.currentIndex < st.queue.lastIndex) {
@@ -399,8 +467,11 @@ private fun AuthorizedRoot(
                 preloadWaveIfNeeded()
             } else if (!waveLoadingMore) {
                 waveLoadingMore = true
+                val kind = st.kind
                 scope.launch {
-                    val result = runCatching { repository.waveMore() }
+                    val result = runCatching {
+                        if (kind == QueueKind.ROTOR) repository.rotorMore() else repository.waveMore()
+                    }
                     waveLoadingMore = false
                     result.onSuccess { fresh ->
                         if (fresh.isNotEmpty()) {
@@ -409,7 +480,7 @@ private fun AuthorizedRoot(
                         }
                     }.onFailure { error ->
                         waveNotice = error.message?.takeIf { it.isNotBlank() }
-                            ?: "Не удалось догрузить Волну"
+                            ?: if (kind == QueueKind.ROTOR) "Не удалось догрузить Ротор" else "Не удалось догрузить Волну"
                     }
                 }
             }
@@ -548,9 +619,11 @@ private fun AuthorizedRoot(
             }
         }
 
-        // Волна: догружаем порцию заранее, в том числе при автопереходе между треками.
+        // Волна/Ротор: догружаем порцию заранее, в том числе при автопереходе между треками.
         LaunchedEffect(playerState.kind, playerState.currentIndex) {
-            if (playerState.kind == QueueKind.WAVE && playerState.queue.isNotEmpty()) {
+            if ((playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR) &&
+                playerState.queue.isNotEmpty()
+            ) {
                 preloadWaveIfNeeded()
             }
         }
@@ -705,7 +778,8 @@ private fun AuthorizedRoot(
                     likeError = likeError,
                     notice = waveNotice,
                     playerError = livePlayerState.error,
-                    showWaveSettings = livePlayerState.kind == QueueKind.WAVE && liveTrack != null,
+                    showWaveSettings = (livePlayerState.kind == QueueKind.WAVE ||
+                        livePlayerState.kind == QueueKind.ROTOR) && liveTrack != null,
                     showRepeatShuffle = livePlayerState.supportsRepeatShuffle && liveTrack != null,
                     isPlaying = livePlayerState.isPlaying,
                     isBuffering = livePlayerState.isBuffering,
@@ -731,8 +805,13 @@ private fun AuthorizedRoot(
                 WaveTuningDialog(
                     tuning = homeState.waveTuning,
                     error = tuningError,
+                    mode = waveMode,
+                    rotorSelection = rotorSelection,
+                    rotorThemes = rotorThemes,
                     coordinator = coordinator,
                     onApply = { tuning -> applyWaveTuning(tuning) },
+                    onSelectClassic = { selectClassicWave() },
+                    onSelectRotorTheme = { theme -> selectRotorTheme(theme) },
                     onClearError = homeViewModel::clearTuningError
                 )
             }

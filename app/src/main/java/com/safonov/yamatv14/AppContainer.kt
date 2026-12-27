@@ -7,12 +7,15 @@ import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.history.PlayHistoryStore
 import com.safonov.yamatv14.data.history.SearchHistoryStore
 import com.safonov.yamatv14.data.repo.MusicRepository
+import com.safonov.yamatv14.data.rotor.RotorCatalog
 import com.safonov.yamatv14.data.settings.AudioQuality
 import com.safonov.yamatv14.data.settings.AudioQualityStore
 import com.safonov.yamatv14.data.settings.CacheLimitStore
 import com.safonov.yamatv14.data.settings.EqualizerStore
 import com.safonov.yamatv14.data.settings.HistoryLimitStore
+import com.safonov.yamatv14.data.settings.RotorSelectionStore
 import com.safonov.yamatv14.data.settings.RowLimitStore
+import com.safonov.yamatv14.data.settings.WaveModeStore
 import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateRepository
 import com.safonov.yamatv14.player.EqualizerController
@@ -30,6 +33,9 @@ class AppContainer(context: Context) {
     val rowLimit = RowLimitStore(appContext)
     val cacheLimit = CacheLimitStore(appContext)
     val audioQuality = AudioQualityStore(appContext)
+    val waveMode = WaveModeStore(appContext)
+    val rotorSelection = RotorSelectionStore(appContext)
+    val rotorCatalog = RotorCatalog(appContext)
     val equalizerStore = EqualizerStore(appContext)
     /** Фиксированный ID аудиосессии: один и тот же у ExoPlayer и эквалайзера (P10-04). */
     val audioSessionId: Int by lazy {

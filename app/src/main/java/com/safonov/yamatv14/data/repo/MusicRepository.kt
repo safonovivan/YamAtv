@@ -10,6 +10,7 @@ import com.safonov.yamatv14.data.model.GenreGroup
 import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.data.rotor.parseRotorSeeds
 import kotlinx.coroutines.CancellationException
 
 class MusicRepository(
@@ -23,6 +24,10 @@ class MusicRepository(
     private val waveSeen = linkedSetOf<String>()
     private val waveTrackBatches = mutableMapOf<String, String?>()
     private var waveBatchId: String? = null
+
+    /** Состояние Ротора (P10-06): сессия выбранной темы, якорь и виденные треки в порядке очереди. */
+    private var rotorFlow: GenreFlow? = null
+    private val rotorSeen = linkedSetOf<String>()
 
     suspend fun waveInfo(): WaveTuning = api.waveInfo(requireToken())
 
@@ -45,6 +50,40 @@ class MusicRepository(
         waveTrackBatches.putAll(batches)
         waveBatchId = batches.values.lastOrNull { it != null }
         return tracks
+    }
+
+    /**
+     * Старт Ротор-волны по теме-seeds (P10-06): POST /rotor/session/new с seeds темы
+     * + до [WAVE_QUEUE_MAX_BATCHES] порций /rotor/session/{id}/tracks до [WAVE_QUEUE_TARGET]
+     * треков; сессия хранится для догрузки. Пустой результат — ошибка.
+     */
+    suspend fun rotorQueue(seeds: String): List<Track> {
+        val token = requireToken()
+        val seedIds = parseRotorSeeds(seeds)
+        if (seedIds.isEmpty()) throw ApiException("Не заданы параметры темы Ротора.")
+        rotorFlow = null
+        rotorSeen.clear()
+        val (tracks, flow) = buildGenreQueue(
+            genreId = seeds,
+            cachedSessionId = null,
+            cachedAnchorTrackId = null,
+            fetchSession = { api.rotorSession(token, seedIds) },
+            fetchNextTracks = { sessionId, queue -> api.sessionTracks(token, sessionId, queue) },
+            target = WAVE_QUEUE_TARGET,
+            maxBatches = WAVE_QUEUE_MAX_BATCHES
+        )
+        rotorFlow = flow
+        tracks.forEach { rotorSeen.add(it.id) }
+        return tracks
+    }
+
+    /** Следующая порция Ротор-волны: продолжаем ту же сессию; только новые треки. */
+    suspend fun rotorMore(): List<Track> {
+        val token = requireToken()
+        val flow = rotorFlow ?: return emptyList()
+        val queue = (listOf(flow.anchorTrackId) + rotorSeen).distinct()
+        val batch = api.sessionTracks(token, flow.sessionId, queue)
+        return batch.filter { rotorSeen.add(it.id) }
     }
 
     /** Следующая порция Волны для бесконечной подгрузки: только новые треки (дедуп по id). */
