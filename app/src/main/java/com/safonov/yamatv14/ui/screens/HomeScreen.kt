@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.settings.rowItemsShown
 import com.safonov.yamatv14.ui.components.BigActionCard
@@ -51,13 +52,12 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
             items = state.likedTracks.map { DemoItem(it.id, it.title, it.artist, it.coverUri) }
         )
     }
-    if (state.playlists.isNotEmpty()) {
+    val playlistItems = playlistRowItems(state.playlists, state.likedPlaylists)
+    if (playlistItems.isNotEmpty()) {
         rows += DemoRowData(
             id = "playlists",
             title = "Мои плейлисты",
-            items = state.playlists.map {
-                DemoItem("${it.ownerUid}_${it.kind}", it.title, tracksLabel(it.trackCount), it.coverUri)
-            }
+            items = playlistItems
         )
     }
     if (state.newAlbums.isNotEmpty()) {
@@ -77,6 +77,23 @@ internal fun buildHomeRows(state: HomeUiState): List<DemoRowData> {
         )
     }
     return rows
+}
+
+/**
+ * Элементы полосы «Мои плейлисты»: сначала свои, затем сохранённые чужие («Вам понравились»).
+ * Дубли по паре «владелец + kind» отбрасываются; чужие без владельца или номера не показываются.
+ */
+internal fun playlistRowItems(own: List<Playlist>, liked: List<Playlist>): List<DemoItem> {
+    val seen = mutableSetOf<String>()
+    val items = mutableListOf<DemoItem>()
+    fun add(playlist: Playlist) {
+        val id = "${playlist.ownerUid}_${playlist.kind}"
+        if (!seen.add(id)) return
+        items += DemoItem(id, playlist.title, tracksLabel(playlist.trackCount), playlist.coverUri)
+    }
+    own.forEach(::add)
+    liked.filter { it.ownerUid > 0L && it.kind > 0 }.forEach(::add)
+    return items
 }
 
 internal fun albumSubtitle(artist: String, year: Int?): String {

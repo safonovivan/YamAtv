@@ -79,6 +79,10 @@ class MusicRepository(
     suspend fun userPlaylists(uid: Long): List<Playlist> =
         if (uid <= 0) emptyList() else api.userPlaylists(requireToken(), uid)
 
+    /** Сохранённые чужие плейлисты («Вам понравились»). */
+    suspend fun likedPlaylists(uid: Long): List<Playlist> =
+        if (uid <= 0) emptyList() else api.likedPlaylists(requireToken(), uid)
+
     suspend fun chart(): List<Track> = api.chart(requireToken())
 
     suspend fun newReleaseAlbums(): List<Album> = api.newReleaseAlbums(requireToken())

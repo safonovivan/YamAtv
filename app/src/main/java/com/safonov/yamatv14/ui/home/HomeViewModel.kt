@@ -22,6 +22,7 @@ data class HomeUiState(
     val waveTuning: WaveTuning = WaveTuning(),
     val likedTracks: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
+    val likedPlaylists: List<Playlist> = emptyList(),
     val newAlbums: List<Album> = emptyList(),
     val chartTracks: List<Track> = emptyList(),
     val loading: Boolean = false,
@@ -59,21 +60,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val tuningDeferred = async { runCatching { repository.waveInfo() } }
             val likesDeferred = async { runCatching { repository.likedTracks(uid) } }
             val playlistsDeferred = async { runCatching { repository.userPlaylists(uid) } }
+            val likedPlaylistsDeferred = async { runCatching { repository.likedPlaylists(uid) } }
             val newReleasesDeferred = async { runCatching { repository.newReleaseAlbums() } }
             val chartDeferred = async { runCatching { repository.chart() } }
             val tuningResult = tuningDeferred.await()
             val likesResult = likesDeferred.await()
             val playlistsResult = playlistsDeferred.await()
+            val likedPlaylistsResult = likedPlaylistsDeferred.await()
             val newReleasesResult = newReleasesDeferred.await()
             val chartResult = chartDeferred.await()
             val error = listOf(
-                tuningResult, likesResult, playlistsResult, newReleasesResult, chartResult
+                tuningResult, likesResult, playlistsResult, likedPlaylistsResult,
+                newReleasesResult, chartResult
             ).firstNotNullOfOrNull { it.exceptionOrNull()?.message }
             _state.update { current ->
                 current.copy(
                     waveTuning = tuningResult.getOrElse { current.waveTuning },
                     likedTracks = likesResult.getOrElse { current.likedTracks },
                     playlists = playlistsResult.getOrElse { current.playlists },
+                    likedPlaylists = likedPlaylistsResult.getOrElse { current.likedPlaylists },
                     newAlbums = newReleasesResult.getOrElse { current.newAlbums },
                     chartTracks = chartResult.getOrElse { current.chartTracks },
                     loading = false,

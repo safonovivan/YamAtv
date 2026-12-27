@@ -133,6 +133,20 @@ class YandexApi(
         return arr.objects().mapNotNull { parsePlaylist(it) }
     }
 
+    /**
+     * Сохранённые чужие плейлисты («Вам понравились»):
+     * GET /users/{uid}/likes/playlists -> result[].playlist (владелец — uid плейлиста).
+     * Записи без владельца/номера отбрасываются: открыть такой плейлист нельзя.
+     */
+    suspend fun likedPlaylists(token: String, uid: Long): List<Playlist> {
+        val root = parseObject(network.get("/users/$uid/likes/playlists", token))
+        val arr = root.optJSONArray("result") ?: return emptyList()
+        return arr.objects().mapNotNull { item ->
+            val playlist = item.optJSONObject("playlist") ?: item
+            parsePlaylist(playlist)?.takeIf { it.ownerUid > 0L && it.kind > 0 }
+        }
+    }
+
     suspend fun playlistTracks(token: String, ownerUid: Long, kind: Int): List<Track> {
         val root = parseObject(network.get("/users/$ownerUid/playlists/$kind", token))
         val items = root.optJSONObject("result")?.optJSONArray("tracks") ?: return emptyList()
@@ -404,8 +418,11 @@ class YandexApi(
         } else {
             item.optLong("uid", 0L)
         }
+        val coverObject = item.optJSONObject("cover")
         val cover = item.strOrNull("coverUri")
-            ?: item.optJSONObject("cover")?.strOrNull("uri")
+            ?: coverObject?.strOrNull("uri")
+            ?: coverObject?.optJSONArray("itemsUri")?.optString(0)
+                ?.takeIf { it.isNotBlank() && it != "null" }
             ?: item.strOrNull("ogImage")
         return Playlist(
             ownerUid = ownerUid,

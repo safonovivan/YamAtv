@@ -100,6 +100,35 @@ class YandexApiParsingTest {
     }
 
     @Test
+    fun likedPlaylists_parsesWrappedPlaylistsWithOwnerAndCover() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"result":[
+                    {"timestamp":"2026-11-01","playlist":{"uid":555,"kind":1003,"title":"Чужой","trackCount":7,"cover":{"itemsUri":["avatars.mds.yandex.net/get-music-content/1/a/%%"]}}},
+                    {"timestamp":"2026-11-02","playlist":{"uid":556,"kind":2,"title":"С мозаикой","trackCount":3,"ogImage":"https://avatars.mds.yandex.net/get-music-content/2/b/%%"}},
+                    {"timestamp":"2026-11-03","playlist":{"uid":0,"kind":1,"title":"Без владельца","trackCount":1}}
+                ]}"""
+            )
+        )
+        val playlists = api().likedPlaylists("token", 42)
+        assertEquals(2, playlists.size)
+        assertEquals(555L, playlists[0].ownerUid)
+        assertEquals(1003, playlists[0].kind)
+        assertEquals("Чужой", playlists[0].title)
+        assertEquals(7, playlists[0].trackCount)
+        assertEquals(
+            "https://avatars.mds.yandex.net/get-music-content/1/a/600x600",
+            playlists[0].coverUri
+        )
+        assertEquals(556L, playlists[1].ownerUid)
+        assertEquals(
+            "https://avatars.mds.yandex.net/get-music-content/2/b/600x600",
+            playlists[1].coverUri
+        )
+        assertEquals("/users/42/likes/playlists", server.takeRequest().path)
+    }
+
+    @Test
     fun likedTracks_refsThenTracksByIds() = runBlocking {
         server.enqueue(
             MockResponse().setBody(
