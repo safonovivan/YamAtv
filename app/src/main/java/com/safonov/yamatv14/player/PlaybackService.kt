@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -21,6 +22,7 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionResult
 import com.safonov.yamatv14.AppContainer
 import com.safonov.yamatv14.YamAtvApp
+import com.safonov.yamatv14.data.settings.CacheLimitStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -37,7 +40,7 @@ import java.io.IOException
  * Фоновый плеер (Media3): MediaSessionService + ExoPlayer. Ссылка на поток получается
  * лениво через [com.safonov.yamatv14.data.stream.StreamResolver] по id трека из URI
  * `yamatv://track/{id}`; прочитанные данные пишутся в аудио-кэш [SimpleCache]
- * (≤ [AudioCache.MAX_BYTES], LRU) и повторно берутся из него. Пока трек играет,
+ * (≤ выбранного объёма 0,5–2 ГБ, [CacheLimitStore], LRU) и повторно берутся из него. Пока трек играет,
  * следующий трек очереди предзагружается в кэш целиком; при паузе, остановке или
  * смене трека предзагрузка отменяется.
  *
@@ -52,6 +55,9 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var cache: SimpleCache? = null
     private var cacheDataSourceFactory: CacheDataSource.Factory? = null
+    private var databaseProvider: StandaloneDatabaseProvider? = null
+    private var lastCacheLimitMb: Int = CacheLimitStore.DEFAULT_LIMIT_MB
+    private var cacheLimitJob: Job? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var prefetchJob: Job? = null
     private var prefetchTrackId: String? = null
@@ -65,15 +71,48 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val container = appContainer
 
-        val audioCache = runCatching {
+        lastCacheLimitMb = container.cacheLimit.limitMb.value
+        cache = createCache(lastCacheLimitMb)
+        val player = createPlayer(cache)
+
+        mediaSession = MediaSession.Builder(this, player)
+            .setCallback(MediaSessionCallback())
+            .build()
+
+        // P9-04 (вариант B): смена объёма кэша применяется сразу — пересоздаём SimpleCache
+        // и ExoPlayer под той же MediaSession, сохраняя очередь, позицию и повтор.
+        cacheLimitJob = serviceScope.launch {
+            container.cacheLimit.limitMb.collect { limitMb ->
+                if (limitMb != lastCacheLimitMb) {
+                    lastCacheLimitMb = limitMb
+                    recreatePlayerForCacheLimit()
+                }
+            }
+        }
+    }
+
+    private fun createCache(limitMb: Int): SimpleCache? {
+        val provider = StandaloneDatabaseProvider(this)
+        databaseProvider = provider
+        return runCatching {
             SimpleCache(
                 AudioCache.directory(this),
-                LeastRecentlyUsedCacheEvictor(AudioCache.MAX_BYTES),
-                StandaloneDatabaseProvider(this)
+                LeastRecentlyUsedCacheEvictor(AudioCache.limitBytes(limitMb)),
+                provider
             )
         }.getOrNull()
-        cache = audioCache
+    }
 
+    private fun releaseCache() {
+        runCatching { cache?.release() }
+        cache = null
+        cacheDataSourceFactory = null
+        runCatching { databaseProvider?.close() }
+        databaseProvider = null
+    }
+
+    private fun createPlayer(audioCache: SimpleCache?): ExoPlayer {
+        val container = appContainer
         val upstream = OkHttpDataSource.Factory(OkHttpClient())
         val resolving = ResolvingDataSource.Factory(upstream) { dataSpec ->
             val trackId = dataSpec.uri.lastPathSegment
@@ -110,10 +149,36 @@ class PlaybackService : MediaSessionService() {
                 updatePrefetch(player)
             }
         })
+        return player
+    }
 
-        mediaSession = MediaSession.Builder(this, player)
-            .setCallback(MediaSessionCallback())
-            .build()
+    private fun recreatePlayerForCacheLimit() {
+        val session = mediaSession ?: return
+        val oldPlayer = session.player
+        val items = ArrayList<MediaItem>(oldPlayer.mediaItemCount)
+        for (index in 0 until oldPlayer.mediaItemCount) {
+            items.add(oldPlayer.getMediaItemAt(index))
+        }
+        val index = oldPlayer.currentMediaItemIndex.coerceAtLeast(0)
+        val position = oldPlayer.currentPosition.coerceAtLeast(0L)
+        val playWhenReady = oldPlayer.playWhenReady
+        val repeatMode = oldPlayer.repeatMode
+
+        cancelPrefetch()
+        // Старый SimpleCache держит блокировку каталога до release(), поэтому сначала
+        // освобождаем старый плеер и кэш, затем создаём новые.
+        runCatching { oldPlayer.release() }
+        releaseCache()
+        val newCache = createCache(lastCacheLimitMb)
+        cache = newCache
+        val newPlayer = createPlayer(newCache)
+        if (items.isNotEmpty()) {
+            newPlayer.setMediaItems(items, index.coerceIn(0, items.lastIndex), position)
+            newPlayer.setRepeatMode(repeatMode)
+            newPlayer.prepare()
+            newPlayer.playWhenReady = playWhenReady
+        }
+        session.setPlayer(newPlayer)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -266,12 +331,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         cancelPrefetch()
+        cacheLimitJob?.cancel()
+        cacheLimitJob = null
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null
-        cache?.release()
-        cache = null
-        cacheDataSourceFactory = null
+        releaseCache()
         super.onDestroy()
     }
 

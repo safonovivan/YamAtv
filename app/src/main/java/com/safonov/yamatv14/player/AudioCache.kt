@@ -10,6 +10,9 @@ object AudioCache {
     const val MAX_BYTES = 512L * 1024L * 1024L
     private const val DIR_NAME = "audio"
 
+    /** Лимит кэша в байтах по значению настройки в мегабайтах (512 → 0,5 ГБ … 2048 → 2 ГБ). */
+    fun limitBytes(limitMb: Int): Long = limitMb.toLong() * 1024L * 1024L
+
     fun directory(context: Context): File =
         File(context.applicationContext.cacheDir, DIR_NAME)
 

@@ -51,7 +51,11 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.settings.RowLimitStore
+import com.safonov.yamatv14.data.settings.cacheLimitLabel
+import com.safonov.yamatv14.data.settings.nextCacheLimitMb
 import com.safonov.yamatv14.data.settings.nextRowLimit
+import com.safonov.yamatv14.data.settings.normalizeCacheLimitMb
+import com.safonov.yamatv14.data.settings.shiftCacheLimitMb
 import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
@@ -60,6 +64,7 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
 private const val KEY_UPDATE = "settings:update"
+private const val KEY_CACHE_LIMIT = "settings:cacheLimit"
 private const val KEY_ROW_LIMIT = "settings:rowLimit"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
@@ -78,6 +83,7 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = viewModel()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    val cacheLimitMb by viewModel.cacheLimitMb.collectAsStateWithLifecycle()
     val rowLimit by viewModel.rowLimit.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
@@ -170,11 +176,37 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Занято ${AudioCache.formatSize(cacheSizeBytes)} из ${AudioCache.formatSize(AudioCache.MAX_BYTES)}",
+                    text = "Занято ${AudioCache.formatSize(cacheSizeBytes)} из ${cacheLimitLabel(cacheLimitMb)}",
                     color = Yam.TextPrimary,
                     fontSize = 15.sp
                 )
+                Text(
+                    text = "Объём кеша: 0,5 / 1 / 1,5 / 2 ГБ; новый объём применяется сразу",
+                    color = Yam.TextSecondary,
+                    fontSize = 13.sp
+                )
             }
+            Spacer(Modifier.height(8.dp))
+            CacheLimitCard(
+                limitMb = cacheLimitMb,
+                onClick = { viewModel.setCacheLimitMb(nextCacheLimitMb(cacheLimitMb)) },
+                onDecrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, -1)) },
+                onIncrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, 1)) },
+                modifier = Modifier
+                    .padding(horizontal = RowPadding)
+                    .focusTarget(
+                        key = KEY_CACHE_LIMIT,
+                        slot = SLOT_CONTENT,
+                        coordinator = coordinator
+                    )
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "◀ ▶ — изменить, OK — следующее значение",
+                color = Yam.TextSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = RowPadding)
+            )
             Spacer(Modifier.height(20.dp))
             Column(Modifier.padding(horizontal = RowPadding)) {
                 Text(
@@ -329,6 +361,89 @@ private fun LogoutCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 color = Yam.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun CacheLimitCard(
+    limitMb: Int,
+    onClick: () -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val normalized = normalizeCacheLimitMb(limitMb)
+    val canDecrease = shiftCacheLimitMb(normalized, -1) != normalized
+    val canIncrease = shiftCacheLimitMb(normalized, 1) != normalized
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onDecrease()
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onIncrease()
+                        true
+                    }
+                    else -> false
+                }
+            },
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(3.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Объём кеша",
+                color = Yam.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = if (canDecrease) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = cacheLimitLabel(normalized),
+                color = Yam.Accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(96.dp)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (canIncrease) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(28.dp)
             )
         }
     }

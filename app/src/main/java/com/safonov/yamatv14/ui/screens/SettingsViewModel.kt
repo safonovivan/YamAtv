@@ -43,6 +43,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         rowLimitStore.setLimit(value)
     }
 
+    private val cacheLimitStore = (application as YamAtvApp).container.cacheLimit
+    val cacheLimitMb: StateFlow<Int> = cacheLimitStore.limitMb
+
+    fun setCacheLimitMb(value: Int) {
+        cacheLimitStore.setLimitMb(value)
+    }
+
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
     private val _cacheSizeBytes = MutableStateFlow(0L)
