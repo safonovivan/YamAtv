@@ -6,7 +6,14 @@
 
 package com.safonov.yamatv14.ui.search
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -55,6 +63,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -83,6 +92,15 @@ internal fun searchResultKey(index: Int, trackId: String): String =
 
 internal fun searchHistoryKey(index: Int): String = "search:history:$index"
 
+/** Язык распознавания речи (P10-05). */
+private const val VOICE_LANGUAGE = "ru-RU"
+private const val VOICE_UNAVAILABLE = "Голосовой ввод недоступен на этом устройстве"
+private const val VOICE_FAILED = "Не удалось запустить голосовой ввод"
+
+/** Первый осмысленный результат распознавания: trim, без пустых строк. */
+internal fun firstRecognizedQuery(results: List<String>?): String? =
+    results?.firstOrNull { it.isNotBlank() }?.trim()?.takeIf { it.isNotEmpty() }
+
 /**
  * Экран «Поиск»: поле ввода (OK → экранная клавиатура), живой поиск с задержкой,
  * результаты, недавние запросы; OK на результате открывает очередь в оверлее плеера.
@@ -97,6 +115,7 @@ fun SearchScreen(
     val slot = "content:${AppSection.SEARCH.id}"
     val state by viewModel.state.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
@@ -111,6 +130,48 @@ fun SearchScreen(
     var editing by remember { mutableStateOf(false) }
     var fieldFocused by remember { mutableStateOf(false) }
     var focusResultsOnReady by remember { mutableStateOf(false) }
+
+    // P10-05: системное распознавание речи (RecognizerIntent); результат подставляется
+    // в поиск и сразу запускает поиск треков, отмена/ошибка ничего не ломают.
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val spoken = firstRecognizedQuery(
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        )
+        if (spoken == null) {
+            Toast.makeText(context, "Не удалось распознать речь", Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        editing = false
+        keyboard?.hide()
+        if (spoken.length >= 2) {
+            focusResultsOnReady = true
+            viewModel.submit(spoken)
+        } else {
+            viewModel.onQueryChange(spoken)
+        }
+    }
+
+    fun startVoiceInput() {
+        editing = false
+        keyboard?.hide()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, VOICE_LANGUAGE)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, VOICE_LANGUAGE)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажите название трека или исполнителя")
+        }
+        try {
+            voiceLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, VOICE_UNAVAILABLE, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, VOICE_FAILED, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // Пока открыт оверлей плеера, Back обрабатывает AppRoot (закрытие плеера и возврат фокуса на результат).
     BackHandler(enabled = backEnabled && (editing || state.query.isNotEmpty())) {
@@ -160,6 +221,16 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        VoiceButton(
+                            onClick = { startVoiceInput() },
+                            onRight = { coordinator.request("search:input") },
+                            modifier = Modifier.focusTarget(
+                                key = "search:voice",
+                                slot = slot,
+                                coordinator = coordinator,
+                                exitsLeft = true
+                            )
+                        )
                         SearchField(
                             query = state.query,
                             editing = editing,
@@ -184,8 +255,7 @@ fun SearchScreen(
                                 .focusTarget(
                                     key = "search:input",
                                     slot = slot,
-                                    coordinator = coordinator,
-                                    exitsLeft = true
+                                    coordinator = coordinator
                                 )
                         )
                         ClearButton(
@@ -366,6 +436,11 @@ private fun SearchField(
                         focusManager.moveFocus(FocusDirection.Right)
                         true
                     }
+                    // Слева от поля — кнопка «Голос» (P10-05), затем уже сайдбар.
+                    event.type == KeyEventType.KeyDown && !editing && event.key == Key.DirectionLeft -> {
+                        focusManager.moveFocus(FocusDirection.Left)
+                        true
+                    }
                     else -> false
                 }
             },
@@ -399,6 +474,53 @@ private fun SearchField(
             }
         }
     )
+}
+
+@Composable
+private fun VoiceButton(
+    onClick: () -> Unit,
+    onRight: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = CircleShape
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .size(56.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                    onRight()
+                    true
+                } else {
+                    false
+                }
+            },
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.Accent
+        ),
+        scale = CardDefaults.scale(focusedScale = 1.06f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Mic,
+                contentDescription = "Голосовой ввод",
+                tint = Yam.TextPrimary,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
 }
 
 @Composable
