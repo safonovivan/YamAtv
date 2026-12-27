@@ -1,12 +1,18 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@file:OptIn(
+    androidx.tv.material3.ExperimentalTvMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
 
 package com.safonov.yamatv14.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Download
@@ -26,6 +32,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +47,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,6 +67,7 @@ import com.safonov.yamatv14.data.settings.shiftCacheLimitMb
 import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import com.safonov.yamatv14.ui.focus.VerticalBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
@@ -109,204 +118,256 @@ fun SettingsScreen(
         if (!immediate) coordinator.request(KEY_LOGOUT)
     }
 
+    val listState = rememberLazyListState()
+    val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
+    val bringSpec = remember(marginPx, listState, coordinator) {
+        VerticalBringIntoViewSpec(
+            marginPx = marginPx,
+            topKeys = setOf(KEY_CACHE_LIMIT),
+            coordinator = coordinator,
+            listState = listState
+        )
+    }
+    LaunchedEffect(Unit) {
+        // Первый вход в «Настройки»: фокус по умолчанию — на «Выйти из аккаунта» (конец списка).
+        // В LazyColumn элемент должен попасть в композицию, поэтому докручиваем список до конца.
+        val requested = coordinator.pending?.key
+        if (requested == KEY_LOGOUT && !coordinator.isAttached(KEY_LOGOUT)) {
+            listState.scrollBy(100_000f)
+        }
+    }
+
     BackHandler(enabled = dialogOpen) { closeDialog() }
 
     Box(Modifier.fillMaxSize().background(Yam.Background)) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(top = 24.dp)
-        ) {
-            Column(Modifier.padding(horizontal = RowPadding)) {
-                Text(
-                    text = AppSection.SETTINGS.label,
-                    color = Yam.TextPrimary,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Аккаунт и выход",
-                    color = Yam.TextSecondary,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(Modifier.height(24.dp))
-            Column(Modifier.padding(horizontal = RowPadding)) {
-                Text(
-                    text = "АККАУНТ",
-                    color = Yam.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = account?.login?.takeIf { it.isNotBlank() } ?: "Яндекс Аккаунт",
-                    color = Yam.TextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = when {
-                        account?.plusKnown != true -> "Статус подписки неизвестен"
-                        account.hasPlus -> "Яндекс Плюс активен"
-                        else -> "Нет активной подписки Яндекс Плюс"
-                    },
-                    color = if (account?.plusKnown == true && account.hasPlus) Yam.Accent else Yam.TextSecondary,
-                    fontSize = 15.sp
-                )
-                if (accountError != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = accountError,
-                        color = Yam.TextSecondary,
-                        fontSize = 13.sp
-                    )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides bringSpec) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp)
+            ) {
+                item(key = "top") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = AppSection.SETTINGS.label,
+                                color = Yam.TextPrimary,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Аккаунт и выход",
+                                color = Yam.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "АККАУНТ",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = account?.login?.takeIf { it.isNotBlank() } ?: "Яндекс Аккаунт",
+                                color = Yam.TextPrimary,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = when {
+                                    account?.plusKnown != true -> "Статус подписки неизвестен"
+                                    account.hasPlus -> "Яндекс Плюс активен"
+                                    else -> "Нет активной подписки Яндекс Плюс"
+                                },
+                                color = if (account?.plusKnown == true && account.hasPlus) Yam.Accent else Yam.TextSecondary,
+                                fontSize = 15.sp
+                            )
+                            if (accountError != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = accountError,
+                                    color = Yam.TextSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+                item(key = "cacheInfo") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "КЭШ АУДИО",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Занято ${AudioCache.formatSize(cacheSizeBytes)} из ${cacheLimitLabel(cacheLimitMb)}",
+                                color = Yam.TextPrimary,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "Объём кеша: 0,5 / 1 / 1,5 / 2 ГБ; новый объём применяется сразу",
+                                color = Yam.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "cacheCard") {
+                    Column {
+                        CacheLimitCard(
+                            limitMb = cacheLimitMb,
+                            onClick = { viewModel.setCacheLimitMb(nextCacheLimitMb(cacheLimitMb)) },
+                            onDecrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, -1)) },
+                            onIncrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, 1)) },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_CACHE_LIMIT,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator
+                                )
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "◀ ▶ — изменить, OK — следующее значение",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = RowPadding)
+                        )
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+                item(key = "mainInfo") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "ГЛАВНАЯ",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Количество объектов в полосе",
+                                color = Yam.TextPrimary,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "10–20, включая «Все»; остальное — на экране «Все»",
+                                color = Yam.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "rowLimit") {
+                    Column {
+                        RowLimitCard(
+                            limit = rowLimit,
+                            onClick = { viewModel.setRowLimit(nextRowLimit(rowLimit)) },
+                            onDecrease = { viewModel.setRowLimit(rowLimit - 1) },
+                            onIncrease = { viewModel.setRowLimit(rowLimit + 1) },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_ROW_LIMIT,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator
+                                )
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = RowPadding)
+                        )
+                        Spacer(Modifier.height(20.dp))
+                    }
+                }
+                item(key = "updatesInfo") {
+                    Column {
+                        Column(Modifier.padding(horizontal = RowPadding)) {
+                            Text(
+                                text = "ОБНОВЛЕНИЯ",
+                                color = Yam.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Установлена версия ${viewModel.currentVersion}",
+                                color = Yam.TextPrimary,
+                                fontSize = 15.sp
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                item(key = "update") {
+                    Column {
+                        UpdateCard(
+                            label = updateActionLabel(updateState),
+                            onClick = { onUpdateAction() },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_UPDATE,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator,
+                                    exitsLeft = true
+                                )
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val status = updateStatusText(updateState)
+                        if (status != null) {
+                            Text(
+                                text = status,
+                                color = if (updateState is UpdateUiState.Failed) Yam.Love else Yam.TextSecondary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = RowPadding)
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                }
+                item(key = "logout") {
+                    Column {
+                        LogoutCard(
+                            onClick = { openDialog() },
+                            modifier = Modifier
+                                .padding(horizontal = RowPadding)
+                                .focusTarget(
+                                    key = KEY_LOGOUT,
+                                    slot = SLOT_CONTENT,
+                                    coordinator = coordinator,
+                                    exitsLeft = true
+                                )
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Выход очищает токен и возвращает экран входа",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = RowPadding)
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.padding(horizontal = RowPadding)) {
-                Text(
-                    text = "КЭШ АУДИО",
-                    color = Yam.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Занято ${AudioCache.formatSize(cacheSizeBytes)} из ${cacheLimitLabel(cacheLimitMb)}",
-                    color = Yam.TextPrimary,
-                    fontSize = 15.sp
-                )
-                Text(
-                    text = "Объём кеша: 0,5 / 1 / 1,5 / 2 ГБ; новый объём применяется сразу",
-                    color = Yam.TextSecondary,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            CacheLimitCard(
-                limitMb = cacheLimitMb,
-                onClick = { viewModel.setCacheLimitMb(nextCacheLimitMb(cacheLimitMb)) },
-                onDecrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, -1)) },
-                onIncrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, 1)) },
-                modifier = Modifier
-                    .padding(horizontal = RowPadding)
-                    .focusTarget(
-                        key = KEY_CACHE_LIMIT,
-                        slot = SLOT_CONTENT,
-                        coordinator = coordinator
-                    )
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "◀ ▶ — изменить, OK — следующее значение",
-                color = Yam.TextSecondary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = RowPadding)
-            )
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.padding(horizontal = RowPadding)) {
-                Text(
-                    text = "ГЛАВНАЯ",
-                    color = Yam.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Количество объектов в полосе",
-                    color = Yam.TextPrimary,
-                    fontSize = 15.sp
-                )
-                Text(
-                    text = "10–20, включая «Все»; остальное — на экране «Все»",
-                    color = Yam.TextSecondary,
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            RowLimitCard(
-                limit = rowLimit,
-                onClick = { viewModel.setRowLimit(nextRowLimit(rowLimit)) },
-                onDecrease = { viewModel.setRowLimit(rowLimit - 1) },
-                onIncrease = { viewModel.setRowLimit(rowLimit + 1) },
-                modifier = Modifier
-                    .padding(horizontal = RowPadding)
-                    .focusTarget(
-                        key = KEY_ROW_LIMIT,
-                        slot = SLOT_CONTENT,
-                        coordinator = coordinator
-                    )
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
-                color = Yam.TextSecondary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = RowPadding)
-            )
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.padding(horizontal = RowPadding)) {
-                Text(
-                    text = "ОБНОВЛЕНИЯ",
-                    color = Yam.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Установлена версия ${viewModel.currentVersion}",
-                    color = Yam.TextPrimary,
-                    fontSize = 15.sp
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            UpdateCard(
-                label = updateActionLabel(updateState),
-                onClick = { onUpdateAction() },
-                modifier = Modifier
-                    .padding(horizontal = RowPadding)
-                    .focusTarget(
-                        key = KEY_UPDATE,
-                        slot = SLOT_CONTENT,
-                        coordinator = coordinator,
-                        exitsLeft = true
-                    )
-            )
-            Spacer(Modifier.height(6.dp))
-            val status = updateStatusText(updateState)
-            if (status != null) {
-                Text(
-                    text = status,
-                    color = if (updateState is UpdateUiState.Failed) Yam.Love else Yam.TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = RowPadding)
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            LogoutCard(
-                onClick = { openDialog() },
-                modifier = Modifier
-                    .padding(horizontal = RowPadding)
-                    .focusTarget(
-                        key = KEY_LOGOUT,
-                        slot = SLOT_CONTENT,
-                        coordinator = coordinator,
-                        exitsLeft = true
-                    )
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "Выход очищает токен и возвращает экран входа",
-                color = Yam.TextSecondary,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = RowPadding)
-            )
         }
 
         if (dialogOpen) {
