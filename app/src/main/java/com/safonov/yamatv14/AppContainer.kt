@@ -1,6 +1,7 @@
 package com.safonov.yamatv14
 
 import android.content.Context
+import android.media.AudioManager
 import com.safonov.yamatv14.data.api.YandexApi
 import com.safonov.yamatv14.data.auth.AuthStore
 import com.safonov.yamatv14.data.history.PlayHistoryStore
@@ -9,10 +10,12 @@ import com.safonov.yamatv14.data.repo.MusicRepository
 import com.safonov.yamatv14.data.settings.AudioQuality
 import com.safonov.yamatv14.data.settings.AudioQualityStore
 import com.safonov.yamatv14.data.settings.CacheLimitStore
+import com.safonov.yamatv14.data.settings.EqualizerStore
 import com.safonov.yamatv14.data.settings.HistoryLimitStore
 import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateRepository
+import com.safonov.yamatv14.player.EqualizerController
 import com.safonov.yamatv14.player.PlayerController
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 
@@ -27,6 +30,14 @@ class AppContainer(context: Context) {
     val rowLimit = RowLimitStore(appContext)
     val cacheLimit = CacheLimitStore(appContext)
     val audioQuality = AudioQualityStore(appContext)
+    val equalizerStore = EqualizerStore(appContext)
+    /** Фиксированный ID аудиосессии: один и тот же у ExoPlayer и эквалайзера (P10-04). */
+    val audioSessionId: Int by lazy {
+        (appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+    }
+    val equalizer: EqualizerController by lazy {
+        EqualizerController(appContext, audioSessionId, equalizerStore)
+    }
     val updates = UpdateRepository()
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
     val streamResolver: StreamResolver by lazy {

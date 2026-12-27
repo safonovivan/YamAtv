@@ -28,12 +28,7 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.search.SearchScreen
 import com.safonov.yamatv14.ui.theme.Yam
 
-private fun sectionRows(section: AppSection): List<DemoRowData> = when (section) {
-    AppSection.EQUALIZER -> listOf(
-        DemoRowData("equalizer", "Пресеты", demoItems("Пресет", 3))
-    )
-    else -> emptyList()
-}
+private fun sectionRows(section: AppSection): List<DemoRowData> = emptyList()
 
 private fun demoItems(label: String, count: Int): List<DemoItem> {
     val ids = listOf("first") + (2..count).map { "i$it" }
@@ -67,6 +62,7 @@ fun SectionScreen(
             coordinator = coordinator,
             onGenreStarted = onOpenGenreFlow
         )
+        AppSection.EQUALIZER -> EqualizerScreen(coordinator = coordinator)
         AppSection.SETTINGS -> SettingsScreen(
             coordinator = coordinator,
             account = account,

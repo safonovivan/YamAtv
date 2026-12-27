@@ -76,6 +76,8 @@ class PlaybackService : MediaSessionService() {
 
         lastCacheLimitMb = container.cacheLimit.limitMb.value
         lastAudioQuality = container.audioQuality.quality.value
+        // Эквалайзер (P10-04) создаётся на фиксированной сессии до первого AudioTrack.
+        runCatching { container.equalizer }
         cache = createCache(lastCacheLimitMb)
         val player = createPlayer(cache)
 
@@ -163,6 +165,9 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // P10-04: та же фиксированная сессия, что у эквалайзера; при пересоздании плеера
+        // (кэш/качество) эффект остаётся привязан к ней.
+        player.setAudioSessionId(container.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePrefetch(player)
