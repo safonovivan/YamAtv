@@ -42,11 +42,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -320,7 +324,7 @@ fun PlayerOverlay(
                                     coordinator = coordinator,
                                     size = 58,
                                     onClick = onCycleRepeat,
-                                    tint = if (repeatMode != RepeatMode.OFF) Yam.Accent else Color.White
+                                    active = repeatMode != RepeatMode.OFF
                                 )
                                 Spacer(Modifier.width(18.dp))
                                 PlayerRoundButton(
@@ -331,7 +335,7 @@ fun PlayerOverlay(
                                     coordinator = coordinator,
                                     size = 58,
                                     onClick = onToggleShuffle,
-                                    tint = if (shuffleEnabled) Yam.Accent else Color.White
+                                    active = shuffleEnabled
                                 )
                             }
                             if (showWaveSettings) {
@@ -600,14 +604,23 @@ private fun PlayerRoundButton(
     coordinator: FocusCoordinator,
     size: Int,
     onClick: () -> Unit = {},
-    tint: Color = Color.White,
+    active: Boolean = false,
     focusedScale: Float = 1.08f
 ) {
     val shape = CircleShape
+    var focused by remember { mutableStateOf(false) }
+    // P9-05: включённый параметр в фокусе — чёрная иконка на акцентной заливке,
+    // без фокуса — акцентная на тёмной; выключенный всегда белый.
+    val tint = when {
+        active && focused -> Color.Black
+        active -> Yam.Accent
+        else -> Color.White
+    }
     Card(
         onClick = onClick,
         modifier = Modifier
             .size(size.dp)
+            .onFocusChanged { focused = it.isFocused }
             .focusTarget(key = key, slot = slot, coordinator = coordinator),
         shape = CardDefaults.shape(shape),
         colors = CardDefaults.colors(
