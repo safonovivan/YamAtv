@@ -21,7 +21,7 @@ enum class RepeatMode(val wire: String, val label: String) {
     }
 }
 
-/** Источник очереди; повтор и перемешивание доступны для «Мне нравится», альбомов и истории. */
+/** Источник очереди; повтор и перемешивание доступны для «Мне нравится», альбомов, плейлистов и истории. */
 enum class QueueKind(val wire: String) {
     WAVE("wave"),
     ROTOR("rotor"),
@@ -35,7 +35,7 @@ enum class QueueKind(val wire: String) {
     OTHER("other");
 
     val supportsRepeatShuffle: Boolean
-        get() = this == LIKES || this == ALBUM || this == HISTORY
+        get() = this == LIKES || this == ALBUM || this == PLAYLIST || this == HISTORY
 
     companion object {
         fun fromWire(value: String?): QueueKind =

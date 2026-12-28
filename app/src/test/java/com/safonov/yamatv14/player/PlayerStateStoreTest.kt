@@ -81,20 +81,21 @@ class PlayerStateStoreTest {
     }
 
     @Test
-    fun supportsRepeatShuffle_likesAlbumHistory() {
+    fun supportsRepeatShuffle_likesAlbumPlaylistHistory() {
         assertTrue(QueueKind.LIKES.supportsRepeatShuffle)
         assertTrue(QueueKind.ALBUM.supportsRepeatShuffle)
+        assertTrue(QueueKind.PLAYLIST.supportsRepeatShuffle)
         assertTrue(QueueKind.HISTORY.supportsRepeatShuffle)
         listOf(
             QueueKind.WAVE,
             QueueKind.ROTOR,
-            QueueKind.PLAYLIST,
             QueueKind.SEARCH,
             QueueKind.GENRE,
             QueueKind.HITS,
             QueueKind.OTHER
         ).forEach { assertFalse(it.supportsRepeatShuffle) }
         assertTrue(PlayerState(kind = QueueKind.ALBUM).supportsRepeatShuffle)
+        assertTrue(PlayerState(kind = QueueKind.PLAYLIST).supportsRepeatShuffle)
         assertTrue(PlayerState(kind = QueueKind.HISTORY).supportsRepeatShuffle)
         assertFalse(PlayerState(kind = QueueKind.WAVE).supportsRepeatShuffle)
         assertEquals(QueueKind.SEARCH, QueueKind.fromWire("search"))

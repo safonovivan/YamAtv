@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +47,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,19 +57,14 @@ import androidx.tv.material3.CardDefaults
 import com.safonov.yamatv14.data.auth.AuthAccount
 import com.safonov.yamatv14.data.history.clampHistoryLimit
 import com.safonov.yamatv14.data.history.nextHistoryLimit
-import com.safonov.yamatv14.data.history.shiftHistoryLimit
 import com.safonov.yamatv14.data.settings.AudioQuality
-import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.settings.WaveMode
 import com.safonov.yamatv14.data.settings.nextAudioQuality
-import com.safonov.yamatv14.data.settings.shiftAudioQuality
 import com.safonov.yamatv14.data.settings.cacheLimitLabel
 import com.safonov.yamatv14.data.settings.nextCacheLimitMb
 import com.safonov.yamatv14.data.settings.nextRowLimit
 import com.safonov.yamatv14.data.settings.nextWaveMode
 import com.safonov.yamatv14.data.settings.normalizeCacheLimitMb
-import com.safonov.yamatv14.data.settings.shiftCacheLimitMb
-import com.safonov.yamatv14.data.settings.shiftWaveMode
 import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
@@ -175,11 +167,6 @@ fun SettingsScreen(
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "Аккаунт и выход",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
                         }
                         Spacer(Modifier.height(24.dp))
                         Column(Modifier.padding(horizontal = RowPadding)) {
@@ -234,11 +221,6 @@ fun SettingsScreen(
                                 color = Yam.TextPrimary,
                                 fontSize = 15.sp
                             )
-                            Text(
-                                text = "Объём кеша: 0,5 / 1 / 1,5 / 2 ГБ; новый объём применяется сразу",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
                         }
                         Spacer(Modifier.height(8.dp))
                     }
@@ -248,48 +230,27 @@ fun SettingsScreen(
                         CacheLimitCard(
                             limitMb = cacheLimitMb,
                             onClick = { viewModel.setCacheLimitMb(nextCacheLimitMb(cacheLimitMb)) },
-                            onDecrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, -1)) },
-                            onIncrease = { viewModel.setCacheLimitMb(shiftCacheLimitMb(cacheLimitMb, 1)) },
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_CACHE_LIMIT,
                                     slot = SLOT_CONTENT,
-                                    coordinator = coordinator
+                                    coordinator = coordinator,
+                                    exitsLeft = true
                                 )
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "◀ ▶ — изменить, OK — следующее значение",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
                         )
                         Spacer(Modifier.height(20.dp))
                     }
                 }
                 item(key = "audioQualityInfo") {
-                    Column {
-                        Column(Modifier.padding(horizontal = RowPadding)) {
-                            Text(
-                                text = "КАЧЕСТВО ЗВУКА",
-                                color = Yam.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Качество воспроизведения",
-                                color = Yam.TextPrimary,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "Авто — лучший вариант; Высокое, Стандарт и Эконом — ниже битрейт",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
+                    Column(Modifier.padding(horizontal = RowPadding)) {
+                        Text(
+                            text = "КАЧЕСТВО ЗВУКА",
+                            color = Yam.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -298,48 +259,27 @@ fun SettingsScreen(
                         AudioQualityCard(
                             quality = audioQuality,
                             onClick = { viewModel.setAudioQuality(nextAudioQuality(audioQuality)) },
-                            onDecrease = { viewModel.setAudioQuality(shiftAudioQuality(audioQuality, -1)) },
-                            onIncrease = { viewModel.setAudioQuality(shiftAudioQuality(audioQuality, 1)) },
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_AUDIO_QUALITY,
                                     slot = SLOT_CONTENT,
-                                    coordinator = coordinator
+                                    coordinator = coordinator,
+                                    exitsLeft = true
                                 )
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "◀ ▶ — изменить, OK — следующее значение",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
                         )
                         Spacer(Modifier.height(20.dp))
                     }
                 }
                 item(key = "waveModeInfo") {
-                    Column {
-                        Column(Modifier.padding(horizontal = RowPadding)) {
-                            Text(
-                                text = "МОЯ ВОЛНА",
-                                color = Yam.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Режим «Моей волны»",
-                                color = Yam.TextPrimary,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "Классика — настройки разнообразия, настроения и языка; Ротор — случайные темы в диалоге «Настройки Волны»",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
+                    Column(Modifier.padding(horizontal = RowPadding)) {
+                        Text(
+                            text = "МОЯ ВОЛНА",
+                            color = Yam.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -348,48 +288,27 @@ fun SettingsScreen(
                         WaveModeCard(
                             mode = waveMode,
                             onClick = { viewModel.setWaveMode(nextWaveMode(waveMode)) },
-                            onDecrease = { viewModel.setWaveMode(shiftWaveMode(waveMode, -1)) },
-                            onIncrease = { viewModel.setWaveMode(shiftWaveMode(waveMode, 1)) },
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_WAVE_MODE,
                                     slot = SLOT_CONTENT,
-                                    coordinator = coordinator
+                                    coordinator = coordinator,
+                                    exitsLeft = true
                                 )
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "◀ ▶ — изменить, OK — следующее значение",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
                         )
                         Spacer(Modifier.height(20.dp))
                     }
                 }
                 item(key = "mainInfo") {
-                    Column {
-                        Column(Modifier.padding(horizontal = RowPadding)) {
-                            Text(
-                                text = "ГЛАВНАЯ",
-                                color = Yam.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Количество объектов в полосе",
-                                color = Yam.TextPrimary,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "10–20, включая «Все»; остальное — на экране «Все»",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
+                    Column(Modifier.padding(horizontal = RowPadding)) {
+                        Text(
+                            text = "ГЛАВНАЯ",
+                            color = Yam.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -398,48 +317,27 @@ fun SettingsScreen(
                         RowLimitCard(
                             limit = rowLimit,
                             onClick = { viewModel.setRowLimit(nextRowLimit(rowLimit)) },
-                            onDecrease = { viewModel.setRowLimit(rowLimit - 1) },
-                            onIncrease = { viewModel.setRowLimit(rowLimit + 1) },
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_ROW_LIMIT,
                                     slot = SLOT_CONTENT,
-                                    coordinator = coordinator
+                                    coordinator = coordinator,
+                                    exitsLeft = true
                                 )
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
                         )
                         Spacer(Modifier.height(20.dp))
                     }
                 }
                 item(key = "historyInfo") {
-                    Column {
-                        Column(Modifier.padding(horizontal = RowPadding)) {
-                            Text(
-                                text = "ИСТОРИЯ",
-                                color = Yam.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Локальная история воспроизведения",
-                                color = Yam.TextPrimary,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "Только треки, которые играли в приложении; 50–100, шаг 10",
-                                color = Yam.TextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
+                    Column(Modifier.padding(horizontal = RowPadding)) {
+                        Text(
+                            text = "ИСТОРИЯ",
+                            color = Yam.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -448,22 +346,14 @@ fun SettingsScreen(
                         HistoryLimitCard(
                             limit = historyLimit,
                             onClick = { viewModel.setHistoryLimit(nextHistoryLimit(historyLimit)) },
-                            onDecrease = { viewModel.setHistoryLimit(shiftHistoryLimit(historyLimit, -1)) },
-                            onIncrease = { viewModel.setHistoryLimit(shiftHistoryLimit(historyLimit, 1)) },
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
                                 .focusTarget(
                                     key = KEY_HISTORY_LIMIT,
                                     slot = SLOT_CONTENT,
-                                    coordinator = coordinator
+                                    coordinator = coordinator,
+                                    exitsLeft = true
                                 )
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "◀ ▶ — уменьшить / увеличить, OK — следующее значение",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
                         )
                         Spacer(Modifier.height(20.dp))
                     }
@@ -516,26 +406,17 @@ fun SettingsScreen(
                     }
                 }
                 item(key = "logout") {
-                    Column {
-                        LogoutCard(
-                            onClick = { openDialog() },
-                            modifier = Modifier
-                                .padding(horizontal = RowPadding)
-                                .focusTarget(
-                                    key = KEY_LOGOUT,
-                                    slot = SLOT_CONTENT,
-                                    coordinator = coordinator,
-                                    exitsLeft = true
-                                )
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Выход очищает токен и возвращает экран входа",
-                            color = Yam.TextSecondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = RowPadding)
-                        )
-                    }
+                    LogoutCard(
+                        onClick = { openDialog() },
+                        modifier = Modifier
+                            .padding(horizontal = RowPadding)
+                            .focusTarget(
+                                key = KEY_LOGOUT,
+                                slot = SLOT_CONTENT,
+                                coordinator = coordinator,
+                                exitsLeft = true
+                            )
+                    )
                 }
             }
         }
@@ -598,36 +479,18 @@ private fun LogoutCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun CacheLimitCard(
-    limitMb: Int,
+private fun SettingValueCard(
+    title: String,
+    value: String,
     onClick: () -> Unit,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val normalized = normalizeCacheLimitMb(limitMb)
-    val canDecrease = shiftCacheLimitMb(normalized, -1) != normalized
-    val canIncrease = shiftCacheLimitMb(normalized, 1) != normalized
     Card(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onDecrease()
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onIncrease()
-                        true
-                    }
-                    else -> false
-                }
-            },
+            .height(64.dp),
         shape = CardDefaults.shape(shape),
         colors = CardDefaults.colors(
             containerColor = Yam.Surface,
@@ -650,358 +513,90 @@ private fun CacheLimitCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Объём кеша",
+                text = title,
                 color = Yam.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = if (canDecrease) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
             Text(
-                text = cacheLimitLabel(normalized),
+                text = value,
                 color = Yam.Accent,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(96.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (canIncrease) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
+                fontWeight = FontWeight.Bold
             )
         }
     }
+}
+
+@Composable
+private fun CacheLimitCard(
+    limitMb: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SettingValueCard(
+        title = "Объём кеша",
+        value = cacheLimitLabel(normalizeCacheLimitMb(limitMb)),
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 
 @Composable
 private fun RowLimitCard(
     limit: Int,
     onClick: () -> Unit,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Card(
+    SettingValueCard(
+        title = "Количество объектов в полосе",
+        value = limit.toString(),
         onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onDecrease()
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onIncrease()
-                        true
-                    }
-                    else -> false
-                }
-            },
-        shape = CardDefaults.shape(shape),
-        colors = CardDefaults.colors(
-            containerColor = Yam.Surface,
-            focusedContainerColor = Yam.SurfaceHigh
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f),
-        border = CardDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                shape = shape
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Yam.Accent),
-                shape = shape
-            )
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Количество объектов в полосе",
-                color = Yam.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = if (limit > RowLimitStore.MIN_LIMIT) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-            Text(
-                text = limit.toString(),
-                color = Yam.Accent,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(48.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (limit < RowLimitStore.MAX_LIMIT) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
+    )
 }
-
-private val HISTORY_LIMIT_MIN = 50
-private val HISTORY_LIMIT_MAX = 100
 
 @Composable
 private fun AudioQualityCard(
     quality: AudioQuality,
     onClick: () -> Unit,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Card(
+    SettingValueCard(
+        title = "Качество звука",
+        value = quality.label,
         onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onDecrease()
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onIncrease()
-                        true
-                    }
-                    else -> false
-                }
-            },
-        shape = CardDefaults.shape(shape),
-        colors = CardDefaults.colors(
-            containerColor = Yam.Surface,
-            focusedContainerColor = Yam.SurfaceHigh
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f),
-        border = CardDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                shape = shape
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Yam.Accent),
-                shape = shape
-            )
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Качество звука",
-                color = Yam.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = if (quality != AudioQuality.entries.first()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-            Text(
-                text = quality.label,
-                color = Yam.Accent,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(110.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (quality != AudioQuality.entries.last()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
+    )
 }
 
 @Composable
 private fun WaveModeCard(
     mode: WaveMode,
     onClick: () -> Unit,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Card(
+    SettingValueCard(
+        title = "Моя волна",
+        value = mode.label,
         onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onDecrease()
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onIncrease()
-                        true
-                    }
-                    else -> false
-                }
-            },
-        shape = CardDefaults.shape(shape),
-        colors = CardDefaults.colors(
-            containerColor = Yam.Surface,
-            focusedContainerColor = Yam.SurfaceHigh
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f),
-        border = CardDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                shape = shape
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Yam.Accent),
-                shape = shape
-            )
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Моя волна",
-                color = Yam.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = if (mode != WaveMode.entries.first()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-            Text(
-                text = mode.label,
-                color = Yam.Accent,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(130.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (mode != WaveMode.entries.last()) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
+    )
 }
 
 @Composable
 private fun HistoryLimitCard(
     limit: Int,
     onClick: () -> Unit,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    val normalized = clampHistoryLimit(limit)
-    Card(
+    SettingValueCard(
+        title = "Лимит истории",
+        value = clampHistoryLimit(limit).toString(),
         onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onDecrease()
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onIncrease()
-                        true
-                    }
-                    else -> false
-                }
-            },
-        shape = CardDefaults.shape(shape),
-        colors = CardDefaults.colors(
-            containerColor = Yam.Surface,
-            focusedContainerColor = Yam.SurfaceHigh
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f),
-        border = CardDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                shape = shape
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(3.dp, Yam.Accent),
-                shape = shape
-            )
-        )
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Лимит истории",
-                color = Yam.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowLeft,
-                contentDescription = null,
-                tint = if (normalized > HISTORY_LIMIT_MIN) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-            Text(
-                text = normalized.toString(),
-                color = Yam.Accent,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(64.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (normalized < HISTORY_LIMIT_MAX) Yam.TextPrimary else Yam.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
+    )
 }
 
 @Composable
@@ -1059,7 +654,7 @@ private fun updateActionLabel(state: UpdateUiState): String = when (state) {
 }
 
 private fun updateStatusText(state: UpdateUiState): String? = when (state) {
-    is UpdateUiState.Idle -> "Проверка и скачивание — только по кнопке"
+    is UpdateUiState.Idle -> null
     is UpdateUiState.Checking -> "Запрашиваем последний релиз на GitHub…"
     is UpdateUiState.UpToDate -> "Установлена последняя версия"
     is UpdateUiState.Available ->
