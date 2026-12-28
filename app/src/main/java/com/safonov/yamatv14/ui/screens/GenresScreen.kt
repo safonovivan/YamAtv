@@ -85,7 +85,7 @@ private fun genreFocusKey(isFirst: Boolean, genre: Genre): String =
 @Composable
 fun GenresScreen(
     coordinator: FocusCoordinator,
-    onGenreStarted: (List<Track>, String) -> Unit,
+    onGenreStarted: (List<Track>, String, String) -> Unit,
     viewModel: GenresViewModel = viewModel()
 ) {
     val slot = "content:${AppSection.GENRES.id}"
@@ -153,7 +153,7 @@ fun GenresScreen(
 
     fun startGenre(genre: Genre, focusKey: String) {
         viewModel.startGenre(genre) { tracks ->
-            if (tracks.isNotEmpty()) onGenreStarted(tracks, focusKey)
+            if (tracks.isNotEmpty()) onGenreStarted(tracks, focusKey, genre.title)
         }
     }
 

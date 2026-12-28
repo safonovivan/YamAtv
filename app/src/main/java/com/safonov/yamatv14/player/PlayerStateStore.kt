@@ -13,7 +13,8 @@ data class SavedPlayerState(
     val positionMs: Long,
     val repeatMode: RepeatMode,
     val shuffleEnabled: Boolean,
-    val kind: QueueKind
+    val kind: QueueKind,
+    val source: String? = null
 )
 
 internal fun encodePlayerState(state: SavedPlayerState): String =
@@ -25,6 +26,7 @@ internal fun encodePlayerState(state: SavedPlayerState): String =
         .put("repeat", state.repeatMode.wire)
         .put("shuffle", state.shuffleEnabled)
         .put("kind", state.kind.wire)
+        .apply { state.source?.takeIf { it.isNotBlank() }?.let { put("source", it) } }
         .toString()
 
 internal fun decodePlayerState(json: String?): SavedPlayerState? {
@@ -41,7 +43,8 @@ internal fun decodePlayerState(json: String?): SavedPlayerState? {
             positionMs = root.optLong("positionMs", 0L).coerceAtLeast(0L),
             repeatMode = RepeatMode.fromWire(root.optString("repeat")),
             shuffleEnabled = root.optBoolean("shuffle", false),
-            kind = QueueKind.fromWire(root.optString("kind"))
+            kind = QueueKind.fromWire(root.optString("kind")),
+            source = root.optString("source").takeIf { it.isNotBlank() && it != "null" }
         )
     } catch (e: Exception) {
         null

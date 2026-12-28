@@ -49,6 +49,7 @@ class PlayerController(
     private var queue: List<Track> = emptyList()
     private var originalQueue: List<Track> = emptyList()
     private var kind: QueueKind = QueueKind.OTHER
+    private var source: String? = null
     private var shuffleEnabled = false
     private var repeatMode = RepeatMode.OFF
     private var currentIndex = 0
@@ -97,8 +98,11 @@ class PlayerController(
         }, ContextCompat.getMainExecutor(appContext))
     }
 
-    /** Запуск новой очереди с выбранного трека; повтор и перемешивание сбрасываются. */
-    fun play(tracks: List<Track>, startIndex: Int, queueKind: QueueKind) {
+    /**
+     * Запуск новой очереди с выбранного трека; повтор и перемешивание сбрасываются.
+     * [queueSource] — подпись источника для строки статуса («Моя волна», «Плейлист «…»»).
+     */
+    fun play(tracks: List<Track>, startIndex: Int, queueKind: QueueKind, queueSource: String? = null) {
         if (tracks.isEmpty()) return
         val index = startIndex.coerceIn(tracks.indices)
         val apply = {
@@ -107,6 +111,7 @@ class PlayerController(
                 queue = tracks
                 originalQueue = tracks
                 kind = queueKind
+                source = queueSource
                 shuffleEnabled = false
                 repeatMode = RepeatMode.OFF
                 currentIndex = index
@@ -228,7 +233,7 @@ class PlayerController(
         saveState()
     }
 
-    /** Переключает режим повтора: выкл -> вся очередь -> один трек (только likes/альбомы). */
+    /** Переключает режим повтора: выкл -> вся очередь -> один трек (likes/альбомы/история). */
     fun cycleRepeat() {
         if (!kind.supportsRepeatShuffle) return
         val mediaController = controller ?: return
@@ -239,7 +244,7 @@ class PlayerController(
     }
 
     /**
-     * Перемешивание (только likes/альбомы): вкл — текущий трек остаётся первым, остальные
+     * Перемешивание (likes/альбомы/история): вкл — текущий трек остаётся первым, остальные
      * случайно; выкл — исходный порядок очереди, текущий трек не меняется.
      */
     fun toggleShuffle() {
@@ -283,6 +288,7 @@ class PlayerController(
         queue = emptyList()
         originalQueue = emptyList()
         kind = QueueKind.OTHER
+        source = null
         shuffleEnabled = false
         repeatMode = RepeatMode.OFF
         currentIndex = 0
@@ -305,7 +311,8 @@ class PlayerController(
                 positionMs = position,
                 repeatMode = repeatMode,
                 shuffleEnabled = shuffleEnabled,
-                kind = kind
+                kind = kind,
+                source = source
             )
         )
     }
@@ -317,6 +324,7 @@ class PlayerController(
         queue = saved.queue
         originalQueue = saved.originalQueue.ifEmpty { saved.queue }
         kind = saved.kind
+        source = saved.source
         shuffleEnabled = saved.shuffleEnabled
         repeatMode = saved.repeatMode
         currentIndex = saved.index.coerceIn(0, queue.lastIndex)
@@ -445,7 +453,8 @@ class PlayerController(
             repeatMode = repeatMode,
             shuffleEnabled = shuffleEnabled,
             kind = kind,
-            error = errorMessage
+            error = errorMessage,
+            source = source ?: defaultQueueSource(kind)
         )
     }
 

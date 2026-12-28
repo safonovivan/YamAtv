@@ -297,12 +297,18 @@ private fun AuthorizedRoot(
             if (!immediate) coordinator.request(origin)
         }
 
-        fun openTrack(track: Track, tracks: List<Track>, originKey: String, kind: QueueKind) {
+        fun openTrack(
+            track: Track,
+            tracks: List<Track>,
+            originKey: String,
+            kind: QueueKind,
+            source: String? = null
+        ) {
             val list = if (tracks.isEmpty()) listOf(track) else tracks
             val index = list.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
             waveNotice = null
             waveSettingsOpen = false
-            player.play(list, index, kind)
+            player.play(list, index, kind, source)
             openPlayer(originKey)
         }
 
@@ -380,7 +386,7 @@ private fun AuthorizedRoot(
                     } else {
                         waveNotice = null
                         waveSettingsOpen = false
-                        player.play(tracks, 0, QueueKind.WAVE)
+                        player.play(tracks, 0, QueueKind.WAVE, "Моя волна")
                         if (openOverlay) openPlayer(AppSection.HOME.firstFocusKey)
                     }
                 }.onFailure { error ->
@@ -404,7 +410,7 @@ private fun AuthorizedRoot(
                     } else {
                         waveNotice = null
                         waveSettingsOpen = false
-                        player.play(tracks, 0, QueueKind.ROTOR)
+                        player.play(tracks, 0, QueueKind.ROTOR, "Моя волна: ${theme.title}")
                         if (openOverlay) openPlayer(AppSection.HOME.firstFocusKey)
                     }
                 }.onFailure { error ->
@@ -498,13 +504,13 @@ private fun AuthorizedRoot(
             if (rowId == "likes") {
                 val tracks = homeState.likedTracks
                 val track = tracks.firstOrNull { it.id == item.id } ?: return
-                openTrack(track, tracks, originKey, QueueKind.LIKES)
+                openTrack(track, tracks, originKey, QueueKind.LIKES, "Мне нравится")
                 return
             }
             if (rowId == "hits") {
                 val tracks = homeState.chartTracks
                 val track = tracks.firstOrNull { it.id == item.id } ?: return
-                openTrack(track, tracks, originKey, QueueKind.HITS)
+                openTrack(track, tracks, originKey, QueueKind.HITS, "Хиты")
                 return
             }
             val target = when (rowId) {
@@ -705,7 +711,14 @@ private fun AuthorizedRoot(
                                     } else {
                                         QueueKind.PLAYLIST
                                     }
-                                    openTrack(track, detailState.tracks, originKey, kind)
+                                    val title = detailTarget.title.trim()
+                                    val source = when {
+                                        title.isEmpty() && kind == QueueKind.ALBUM -> "Альбом"
+                                        title.isEmpty() -> "Плейлист"
+                                        kind == QueueKind.ALBUM -> "Альбом «$title»"
+                                        else -> "Плейлист «$title»"
+                                    }
+                                    openTrack(track, detailState.tracks, originKey, kind, source)
                                 }
                             )
                             allRow != null -> AllItemsScreen(
@@ -746,14 +759,16 @@ private fun AuthorizedRoot(
                                 accountError = accountError,
                                 onLogout = onLogout,
                                 onOpenSearchTrack = { track, queue, originKey ->
-                                    openTrack(track, queue, originKey, QueueKind.SEARCH)
+                                    openTrack(track, queue, originKey, QueueKind.SEARCH, "Поиск")
                                 },
                                 onOpenHistoryTrack = { track, queue, originKey ->
-                                    openTrack(track, queue, originKey, QueueKind.HISTORY)
+                                    openTrack(track, queue, originKey, QueueKind.HISTORY, "История")
                                 },
-                                onOpenGenreFlow = { queue, originKey ->
+                                onOpenGenreFlow = { queue, originKey, genreTitle ->
                                     if (queue.isNotEmpty()) {
-                                        openTrack(queue.first(), queue, originKey, QueueKind.GENRE)
+                                        val name = genreTitle.trim()
+                                        val source = if (name.isEmpty()) "Жанры" else "Жанры: $name"
+                                        openTrack(queue.first(), queue, originKey, QueueKind.GENRE, source)
                                     }
                                 },
                                 overlayOpen = playerOpen
@@ -787,6 +802,7 @@ private fun AuthorizedRoot(
                     durationMs = livePlayerState.durationMs,
                     repeatMode = livePlayerState.repeatMode,
                     shuffleEnabled = livePlayerState.shuffleEnabled,
+                    source = livePlayerState.source,
                     onTogglePlayPause = { player.togglePlayPause() },
                     onToggleLike = {
                         liveTrack?.let { track ->

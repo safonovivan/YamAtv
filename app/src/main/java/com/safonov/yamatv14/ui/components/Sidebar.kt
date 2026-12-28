@@ -43,14 +43,7 @@ fun Sidebar(
             color = Yam.Accent,
             fontSize = 24.sp,
             fontWeight = FontWeight.Black,
-            modifier = Modifier.padding(start = 10.dp)
-        )
-        Text(
-            text = "ATV14",
-            color = Yam.TextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 11.dp, bottom = 12.dp)
+            modifier = Modifier.padding(start = 10.dp, bottom = 12.dp)
         )
 
         AppSection.entries.filter { it.inSidebar }.forEach { section ->

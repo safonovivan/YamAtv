@@ -21,7 +21,7 @@ enum class RepeatMode(val wire: String, val label: String) {
     }
 }
 
-/** Источник очереди; повтор и перемешивание доступны только для «Мне нравится» и альбомов. */
+/** Источник очереди; повтор и перемешивание доступны для «Мне нравится», альбомов и истории. */
 enum class QueueKind(val wire: String) {
     WAVE("wave"),
     ROTOR("rotor"),
@@ -34,7 +34,8 @@ enum class QueueKind(val wire: String) {
     HITS("hits"),
     OTHER("other");
 
-    val supportsRepeatShuffle: Boolean get() = this == LIKES || this == ALBUM
+    val supportsRepeatShuffle: Boolean
+        get() = this == LIKES || this == ALBUM || this == HISTORY
 
     companion object {
         fun fromWire(value: String?): QueueKind =
@@ -54,9 +55,24 @@ data class PlayerState(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val shuffleEnabled: Boolean = false,
     val kind: QueueKind = QueueKind.OTHER,
-    val error: String? = null
+    val error: String? = null,
+    /** Подпись источника очереди для строки статуса плеера: «Моя волна», «Плейлист «…»» и т.п. */
+    val source: String? = null
 ) {
     val supportsRepeatShuffle: Boolean get() = kind.supportsRepeatShuffle
+}
+
+/** Запасная подпись источника по типу очереди (для старых сохранённых состояний без source). */
+internal fun defaultQueueSource(kind: QueueKind): String? = when (kind) {
+    QueueKind.WAVE, QueueKind.ROTOR -> "Моя волна"
+    QueueKind.LIKES -> "Мне нравится"
+    QueueKind.ALBUM -> "Альбом"
+    QueueKind.PLAYLIST -> "Плейлист"
+    QueueKind.GENRE -> "Жанры"
+    QueueKind.HISTORY -> "История"
+    QueueKind.SEARCH -> "Поиск"
+    QueueKind.HITS -> "Хиты"
+    QueueKind.OTHER -> null
 }
 
 /** Перемешивание: текущий трек остаётся первым, остальные — в случайном порядке. */

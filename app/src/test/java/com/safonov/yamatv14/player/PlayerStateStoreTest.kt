@@ -22,7 +22,8 @@ class PlayerStateStoreTest {
             positionMs = 42_500L,
             repeatMode = RepeatMode.ALL,
             shuffleEnabled = true,
-            kind = QueueKind.LIKES
+            kind = QueueKind.LIKES,
+            source = "Мне нравится"
         )
         val decoded = decodePlayerState(encodePlayerState(saved))
         assertEquals(saved, decoded)
@@ -80,22 +81,57 @@ class PlayerStateStoreTest {
     }
 
     @Test
-    fun supportsRepeatShuffle_onlyLikesAndAlbum() {
+    fun supportsRepeatShuffle_likesAlbumHistory() {
         assertTrue(QueueKind.LIKES.supportsRepeatShuffle)
         assertTrue(QueueKind.ALBUM.supportsRepeatShuffle)
+        assertTrue(QueueKind.HISTORY.supportsRepeatShuffle)
         listOf(
             QueueKind.WAVE,
+            QueueKind.ROTOR,
             QueueKind.PLAYLIST,
             QueueKind.SEARCH,
-            QueueKind.HISTORY,
             QueueKind.GENRE,
             QueueKind.HITS,
             QueueKind.OTHER
         ).forEach { assertFalse(it.supportsRepeatShuffle) }
         assertTrue(PlayerState(kind = QueueKind.ALBUM).supportsRepeatShuffle)
+        assertTrue(PlayerState(kind = QueueKind.HISTORY).supportsRepeatShuffle)
         assertFalse(PlayerState(kind = QueueKind.WAVE).supportsRepeatShuffle)
         assertEquals(QueueKind.SEARCH, QueueKind.fromWire("search"))
         assertEquals(QueueKind.OTHER, QueueKind.fromWire("nope"))
+    }
+
+    @Test
+    fun encodeDecode_keepsQueueSource() {
+        val queue = listOf(track("1"), track("2"))
+        val saved = SavedPlayerState(
+            queue = queue,
+            originalQueue = queue,
+            index = 1,
+            positionMs = 10_000L,
+            repeatMode = RepeatMode.ONE,
+            shuffleEnabled = true,
+            kind = QueueKind.PLAYLIST,
+            source = "Плейлист «Дорога»"
+        )
+        assertEquals("Плейлист «Дорога»", decodePlayerState(encodePlayerState(saved))?.source)
+    }
+
+    @Test
+    fun defaultQueueSource_coversKindsAndLegacyStateFallsBack() {
+        assertEquals("Моя волна", defaultQueueSource(QueueKind.WAVE))
+        assertEquals("Мне нравится", defaultQueueSource(QueueKind.LIKES))
+        assertEquals("История", defaultQueueSource(QueueKind.HISTORY))
+        assertEquals("Жанры", defaultQueueSource(QueueKind.GENRE))
+        assertEquals("Альбом", defaultQueueSource(QueueKind.ALBUM))
+        assertEquals("Плейлист", defaultQueueSource(QueueKind.PLAYLIST))
+        assertEquals("Поиск", defaultQueueSource(QueueKind.SEARCH))
+        assertEquals("Хиты", defaultQueueSource(QueueKind.HITS))
+        assertNull(defaultQueueSource(QueueKind.OTHER))
+        // Старое сохранение без поля source читается с source = null.
+        val legacy = """{"queue":[{"id":"1","title":"A","artist":"B"}],"kind":"history"}"""
+        assertNull(decodePlayerState(legacy)?.source)
+        assertEquals(QueueKind.HISTORY, decodePlayerState(legacy)?.kind)
     }
 
     @Test

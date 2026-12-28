@@ -119,6 +119,8 @@ fun PlayerOverlay(
     durationMs: Long = 0L,
     repeatMode: RepeatMode = RepeatMode.OFF,
     shuffleEnabled: Boolean = false,
+    /** Источник очереди для строки статуса: «Моя волна», «Жанры: Рок», «Плейлист «…»» и т.п. */
+    source: String? = null,
     /** Фон-обложка как в эталоне (по умолчанию включена; переключатель — в P6-02). */
     backgroundEnabled: Boolean = true,
     onTogglePlayPause: () -> Unit = {},
@@ -182,12 +184,15 @@ fun PlayerOverlay(
                 else -> "ПАУЗА"
             }
             if (status != null) {
+                val statusText = if (source.isNullOrBlank()) status else "$status · $source"
                 Text(
-                    text = status,
+                    text = statusText,
                     color = Yam.Accent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 40.dp)
                 )
             }

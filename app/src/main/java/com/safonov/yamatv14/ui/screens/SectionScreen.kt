@@ -44,7 +44,7 @@ fun SectionScreen(
     onLogout: () -> Unit,
     onOpenSearchTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
     onOpenHistoryTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
-    onOpenGenreFlow: (List<Track>, String) -> Unit = { _, _ -> },
+    onOpenGenreFlow: (List<Track>, String, String) -> Unit = { _, _, _ -> },
     overlayOpen: Boolean = false
 ) {
     when (section) {
