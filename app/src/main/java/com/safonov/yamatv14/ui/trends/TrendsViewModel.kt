@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.safonov.yamatv14.YamAtvApp
+import com.safonov.yamatv14.data.trends.TRENDS_MIX_BLOCK_ALL_COUNT
 import com.safonov.yamatv14.data.trends.TRENDS_TYPE_MIXES
 import com.safonov.yamatv14.data.trends.TrendsBlock
 import com.safonov.yamatv14.data.trends.TrendsItem
@@ -30,7 +31,8 @@ data class TrendsUiState(
     val blocks: List<TrendsBlock> = emptyList(),
     val error: String? = null,
     val all: TrendsAllState? = null,
-    val mix: TrendsMixState? = null
+    val mix: TrendsMixState? = null,
+    val mixAll: TrendsMixAllState? = null
 )
 
 /** Экран подборки (карточка `mix`): полосы блоков из скелетона/метатега/промо-поста. */
@@ -43,6 +45,17 @@ data class TrendsMixState(
     val error: String? = null
 )
 
+/** Экран «Все» полосы подборки: полный список по `source.uri` блока с `?count=`. */
+data class TrendsMixAllState(
+    val blockKey: String,
+    val mixKey: String,
+    val blockId: String,
+    val title: String,
+    val loading: Boolean = true,
+    val items: List<TrendsItem> = emptyList(),
+    val error: String? = null
+)
+
 class TrendsViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = (application as YamAtvApp).container.repository
     private val _state = MutableStateFlow(TrendsUiState())
@@ -50,6 +63,7 @@ class TrendsViewModel(application: Application) : AndroidViewModel(application) 
     private var loadJob: Job? = null
     private var allJob: Job? = null
     private var mixJob: Job? = null
+    private var mixAllJob: Job? = null
 
     /** Свежий запрос скелетона «Трендов» и содержимого лент при каждом открытии экрана. */
     fun load() {
@@ -172,7 +186,103 @@ class TrendsViewModel(application: Application) : AndroidViewModel(application) 
     fun closeMix() {
         mixJob?.cancel()
         mixJob = null
-        _state.update { it.copy(mix = null) }
+        mixAllJob?.cancel()
+        mixAllJob = null
+        _state.update { it.copy(mix = null, mixAll = null) }
+    }
+
+    /** Открыть «Все» полосы подборки: полный список по `source.uri` блока с `?count=`. */
+    fun openMixAll(mixKey: String, blockId: String) {
+        val mix = _state.value.mix ?: return
+        if (mix.key != mixKey) return
+        val block = mix.blocks.firstOrNull { it.id == blockId } ?: return
+        val blockKey = "$mixKey/$blockId"
+        mixAllJob?.cancel()
+        val sourceUri = block.sourceUri
+        if (sourceUri == null) {
+            _state.update {
+                it.copy(
+                    mixAll = TrendsMixAllState(
+                        blockKey = blockKey,
+                        mixKey = mixKey,
+                        blockId = blockId,
+                        title = block.title,
+                        loading = false,
+                        items = block.items,
+                        error = if (block.items.isEmpty()) "В полосе нет элементов" else null
+                    )
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                mixAll = TrendsMixAllState(
+                    blockKey = blockKey,
+                    mixKey = mixKey,
+                    blockId = blockId,
+                    title = block.title,
+                    loading = true
+                )
+            )
+        }
+        launchMixAllLoad(blockKey, sourceUri)
+    }
+
+    /** Повторить загрузку «Все» полосы подборки. */
+    fun retryMixAll() {
+        val all = _state.value.mixAll ?: return
+        val sourceUri = _state.value.mix?.blocks?.firstOrNull { it.id == all.blockId }?.sourceUri
+            ?: return
+        mixAllJob?.cancel()
+        _state.update { it.copy(mixAll = all.copy(loading = true, error = null)) }
+        launchMixAllLoad(all.blockKey, sourceUri)
+    }
+
+    /** Закрыть «Все» полосы подборки. */
+    fun closeMixAll() {
+        mixAllJob?.cancel()
+        mixAllJob = null
+        _state.update { it.copy(mixAll = null) }
+    }
+
+    private fun launchMixAllLoad(blockKey: String, sourceUri: String) {
+        mixAllJob = viewModelScope.launch {
+            try {
+                val items = repository.trendsMixBlockItems(sourceUri, TRENDS_MIX_BLOCK_ALL_COUNT)
+                _state.update { current ->
+                    val all = current.mixAll
+                    if (all?.blockKey != blockKey) {
+                        current
+                    } else {
+                        current.copy(
+                            mixAll = all.copy(
+                                loading = false,
+                                items = items,
+                                error = if (items.isEmpty()) "В полосе нет элементов" else null
+                            )
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { current ->
+                    val all = current.mixAll
+                    if (all?.blockKey != blockKey) {
+                        current
+                    } else {
+                        current.copy(
+                            mixAll = all.copy(
+                                loading = false,
+                                error = e.message?.takeIf { message -> message.isNotBlank() }
+                                    ?: "Не удалось загрузить полосу"
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun launchMixLoad(key: String, deeplink: String) {

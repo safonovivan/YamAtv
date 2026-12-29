@@ -35,7 +35,9 @@ data class TrendsItem(
 data class TrendsMixBlock(
     val id: String,
     val title: String,
-    val items: List<TrendsItem> = emptyList()
+    val items: List<TrendsItem> = emptyList(),
+    /** `source.uri` блока скелетона (для полного списка по `?count=`); у промо-поста null. */
+    val sourceUri: String? = null
 )
 
 /** Куда ведёт карточка-подборка (`action.deeplink`). */
@@ -57,6 +59,8 @@ internal const val TRENDS_EXCLUDED_TYPE = "CONCERTS_TOP"
 internal const val TRENDS_EXCLUDED_ID = "ALL_albums_with_videoshots"
 internal const val TRENDS_TYPE_MIXES = "MIXES"
 internal const val TRENDS_TYPE_SKELETON_MIX_METATAG_PREFIX = "music_"
+/** Сколько элементов запрашивать для полного списка полосы подборки (`?count=`; без него — превью из 8). */
+internal const val TRENDS_MIX_BLOCK_ALL_COUNT = 100
 
 /**
  * Разбор `action.deeplink` карточки-подборки:

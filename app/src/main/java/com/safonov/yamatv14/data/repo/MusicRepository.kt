@@ -143,6 +143,10 @@ class MusicRepository(
     suspend fun trendsMixBlocks(deeplink: String): List<TrendsMixBlock> =
         if (deeplink.isBlank()) emptyList() else api.trendsMixBlocks(requireToken(), deeplink)
 
+    /** Полный список полосы подборки: `source.uri` блока с `?count=`. */
+    suspend fun trendsMixBlockItems(uri: String, count: Int): List<TrendsItem> =
+        if (uri.isBlank()) emptyList() else api.trendsMixBlockItems(requireToken(), uri, count)
+
     suspend fun playlistTracks(ownerUid: Long, kind: Int): List<Track> =
         if (ownerUid <= 0) emptyList() else api.playlistTracks(requireToken(), ownerUid, kind)
 

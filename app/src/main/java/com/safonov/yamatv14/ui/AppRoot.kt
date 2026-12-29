@@ -331,6 +331,7 @@ private fun AuthorizedRoot(
     var detailKey by remember { mutableStateOf<String?>(null) }
     var detailOrigin by remember { mutableStateOf<String?>(null) }
     var trendsMixOrigin by remember { mutableStateOf<String?>(null) }
+    var trendsMixAllOrigin by remember { mutableStateOf<String?>(null) }
     var waveLoading by remember { mutableStateOf(false) }
     var waveLoadingMore by remember { mutableStateOf(false) }
     var waveRefreshInFlight by remember { mutableStateOf(false) }
@@ -367,6 +368,7 @@ private fun AuthorizedRoot(
     val allRow: DemoRowData? = allRowId?.let { id -> homeRows.firstOrNull { it.id == id } }
     val trendsAll = trendsState.all
     val trendsMix = trendsState.mix
+    val trendsMixAll = trendsState.mixAll
     val detailTarget = detailState.target
     val activeDetailKey = detailKey?.takeIf { it == detailTarget?.key }
     val detailOpen = activeDetailKey != null
@@ -375,6 +377,7 @@ private fun AuthorizedRoot(
     }
     val contentId = when {
         activeDetailKey != null -> "detail:$activeDetailKey"
+        trendsMixAll != null -> "trendsall:${trendsMixAll.blockKey}"
         trendsMix != null -> "trendsmix:${trendsMix.key}"
         trendsAll != null -> "trendsall:${trendsAll.blockId}"
         allRow != null -> "all:${allRow.id}"
@@ -382,6 +385,7 @@ private fun AuthorizedRoot(
     }
     val contentFirstKey = when {
         activeDetailKey != null -> detailFirstKey ?: detailTopKey(activeDetailKey)
+        trendsMixAll != null -> "trendsall:${trendsMixAll.blockKey}:top"
         trendsMix != null -> "trendsmix:${trendsMix.key}:top"
         trendsAll != null -> "trendsall:${trendsAll.blockId}:top"
         allRow != null -> "all:${allRow.id}:${allRow.items.first().id}"
@@ -736,6 +740,23 @@ private fun AuthorizedRoot(
             if (origin != null) coordinator.request(origin, fallback = origin)
         }
 
+        /** «Все» полосы подборки: полный список по `source.uri` блока с `?count=`. */
+        fun openTrendsMixAll(blockId: String) {
+            val mix = trendsState.mix ?: return
+            val blockKey = "${mix.key}/$blockId"
+            trendsMixAllOrigin = "trendsmix:${mix.key}:$blockId:all"
+            trendsViewModel.openMixAll(mix.key, blockId)
+            val key = "trendsall:$blockKey:top"
+            coordinator.request(key, fallback = key)
+        }
+
+        fun closeTrendsMixAll() {
+            val origin = trendsMixAllOrigin
+            trendsMixAllOrigin = null
+            trendsViewModel.closeMixAll()
+            if (origin != null) coordinator.request(origin, fallback = origin)
+        }
+
         /** «Все» ленты «Трендов»: полный список по `/landing/block/{blockId}/entities`. */
         fun openTrendsAll(blockId: String) {
             trendsViewModel.openAll(blockId)
@@ -754,6 +775,7 @@ private fun AuthorizedRoot(
             if (trendsState.all != null) trendsViewModel.closeAll()
             if (trendsState.mix != null) trendsViewModel.closeMix()
             trendsMixOrigin = null
+            trendsMixAllOrigin = null
             if (target == AppSection.PLAYER) {
                 openPlayer(originKey)
                 return
@@ -814,6 +836,7 @@ private fun AuthorizedRoot(
             detailViewModel.close()
             if (trendsState.mix != null) trendsViewModel.closeMix()
             trendsMixOrigin = null
+            trendsMixAllOrigin = null
             section = AppSection.HOME
             val homeSlot = "content:${AppSection.HOME.id}"
             val homeFallback = coordinator.recall(homeSlot) ?: AppSection.HOME.firstFocusKey
@@ -887,6 +910,7 @@ private fun AuthorizedRoot(
                 waveSettingsOpen -> closeWaveSettings()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
+                trendsMixAll != null -> closeTrendsMixAll()
                 trendsMix != null -> closeTrendsMix()
                 trendsAll != null -> closeTrendsAll()
                 nestedPage != null || allRowId != null || section != AppSection.HOME -> goHomeByBack()
@@ -974,6 +998,18 @@ private fun AuthorizedRoot(
                                     openTrack(track, detailState.tracks, originKey, kind, source)
                                 }
                             )
+                            trendsMixAll != null -> TrendsAllScreen(
+                                blockId = trendsMixAll.blockKey,
+                                title = trendsMixAll.title,
+                                items = trendsMixAll.items,
+                                loading = trendsMixAll.loading,
+                                error = trendsMixAll.error,
+                                coordinator = coordinator,
+                                onRetry = { trendsViewModel.retryMixAll() },
+                                onItemClick = { item, key ->
+                                    openTrendsItem(trendsMixAll.blockId, item, key)
+                                }
+                            )
                             trendsMix != null -> TrendsMixScreen(
                                 mixKey = trendsMix.key,
                                 title = trendsMix.title,
@@ -982,6 +1018,7 @@ private fun AuthorizedRoot(
                                 error = trendsMix.error,
                                 coordinator = coordinator,
                                 onRetry = { trendsViewModel.retryMix() },
+                                onSeeAll = { blockId -> openTrendsMixAll(blockId) },
                                 onItemClick = { blockId, item, key ->
                                     openTrendsItem(blockId, item, key)
                                 }

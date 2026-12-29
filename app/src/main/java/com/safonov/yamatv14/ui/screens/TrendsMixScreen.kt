@@ -39,6 +39,7 @@ import com.safonov.yamatv14.ui.theme.Yam
  * Экран подборки «Трендов» (карточка `mix`): блоки, полученные по `action.deeplink` карточки
  * (скелетоны метатегов/тегов, блоки `/landing-blocks/metatags/...`, промо-пост). Содержимое
  * блоков неоднородно: плейлисты, альбомы, исполнители — карточки открываются штатными экранами.
+ * В каждой полосе — карточка «Все» и до [TRENDS_ROW_LIMIT] позиций; «Все» открывает полный список.
  */
 @Composable
 fun TrendsMixScreen(
@@ -49,6 +50,7 @@ fun TrendsMixScreen(
     error: String?,
     coordinator: FocusCoordinator,
     onRetry: () -> Unit,
+    onSeeAll: (blockId: String) -> Unit,
     onItemClick: (blockId: String, item: TrendsItem, originKey: String) -> Unit
 ) {
     val slot = "content:trendsmix:$mixKey"
@@ -132,10 +134,12 @@ fun TrendsMixScreen(
             items(blocks, key = { it.id }) { block ->
                 DemoRow(
                     title = block.title,
-                    items = block.items.map { DemoItem(it.id, it.title, it.subtitle, it.coverUri) },
+                    items = block.items.take(TRENDS_ROW_LIMIT)
+                        .map { DemoItem(it.id, it.title, it.subtitle, it.coverUri) },
                     rowKey = "trendsmix:$mixKey:${block.id}",
                     slot = slot,
                     coordinator = coordinator,
+                    onSeeAll = { onSeeAll(block.id) },
                     onItemClick = { demoItem ->
                         val trendsItem = block.items.firstOrNull { it.id == demoItem.id }
                             ?: return@DemoRow

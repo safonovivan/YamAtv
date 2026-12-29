@@ -462,17 +462,24 @@ class YandexApi(
                     val items = block.sourceUri?.let { uri ->
                         runCatching { parseTrendsItems(network.get(uri, token)) }.getOrDefault(emptyList())
                     }.orEmpty()
-                    TrendsMixBlock(id = block.id, title = block.title, items = items)
+                    TrendsMixBlock(
+                        id = block.id,
+                        title = block.title,
+                        items = items,
+                        sourceUri = block.sourceUri
+                    )
                 }
             }.awaitAll()
         }
 
     private suspend fun loadTrendsMixTagBlock(token: String, tagId: String): TrendsMixBlock? {
-        val body = network.get("/landing-blocks/metatags/$tagId/playlists", token)
+        val uri = "/landing-blocks/metatags/$tagId/playlists"
+        val body = network.get(uri, token)
         return TrendsMixBlock(
             id = "tag_$tagId",
             title = "Популярные плейлисты",
-            items = parseTrendsItems(body)
+            items = parseTrendsItems(body),
+            sourceUri = uri
         )
     }
 
@@ -481,9 +488,20 @@ class YandexApi(
         return parseTrendsPromo(body)
     }
 
-    private fun appendFullList(uri: String): String {
+    /**
+     * Полный список полосы подборки: тот же `source.uri` блока с `?count=N`
+     * (без параметра блок отдаёт превью из 8 элементов).
+     */
+    suspend fun trendsMixBlockItems(token: String, uri: String, count: Int): List<TrendsItem> {
+        val body = network.get(appendQuery(uri, "count=$count"), token)
+        return parseTrendsItems(body)
+    }
+
+    private fun appendFullList(uri: String): String = appendQuery(uri, "fullList=true")
+
+    private fun appendQuery(uri: String, param: String): String {
         val separator = if (uri.contains('?')) '&' else '?'
-        return "$uri${separator}fullList=true"
+        return "$uri$separator$param"
     }
 
     private suspend fun resolveTracks(token: String, items: JSONArray): List<Track> {
