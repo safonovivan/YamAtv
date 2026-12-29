@@ -331,9 +331,11 @@ private fun AuthorizedRoot(
     var rotorThemes by remember { mutableStateOf<List<RotorTheme>>(emptyList()) }
     var dismissedUpdateVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var updateFlowRelease by remember { mutableStateOf<UpdateRelease?>(null) }
-    // Замечание к 1.0.1: после долгого OK на «Главная» фокус уходит в контент, а отпускание OK
-    // доходило до новой карточки как нажатие. Пока флаг взведён, хвост клавиши OK гасится.
-    var swallowOkAfterHomeLongPress by remember { mutableStateOf(false) }
+    // Замечание к 1.0.1: после долгого OK на «Главная» фокус уходил в контент сразу, и отпускание
+    // OK срабатывало как нажатие на новую карточку. Поэтому переход на Главную откладывается до
+    // KeyUp: отпускание обрабатывает сама карточка сайдбара (сбрасывает свой isLongClick, без
+    // onClick), а фокус переводится уже после события.
+    var homeLongPressAwaitingRelease by remember { mutableStateOf(false) }
     val currentTrack = playerState.currentTrack
     val queueIsWave = playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR
     val repository = container.repository
@@ -807,11 +809,15 @@ private fun AuthorizedRoot(
                 .fillMaxSize()
                 .background(Yam.Background)
                 .onPreviewKeyEvent { event ->
-                    val handled = swallowOkAfterHomeLongPress &&
+                    if (homeLongPressAwaitingRelease &&
+                        event.type == KeyEventType.KeyUp &&
                         (event.key == Key.DirectionCenter || event.key == Key.Enter)
-                    if (handled) {
-                        if (event.type == KeyEventType.KeyUp) swallowOkAfterHomeLongPress = false
-                        true
+                    ) {
+                        homeLongPressAwaitingRelease = false
+                        // Переход на Главную — после KeyUp; событие не гасим, чтобы карточка
+                        // сайдбара сама сбросила isLongClick и не вызвала onClick.
+                        openSection(AppSection.HOME, "sidebar:home")
+                        false
                     } else if (waveSettingsOpen || showAutoDialog) {
                         false
                     } else {
@@ -835,8 +841,7 @@ private fun AuthorizedRoot(
                     coordinator = coordinator,
                     onSelect = { target -> openSection(target, "sidebar:${target.id}") },
                     onHomeLongClick = {
-                        swallowOkAfterHomeLongPress = true
-                        openSection(AppSection.HOME, "sidebar:home")
+                        homeLongPressAwaitingRelease = true
                         homeViewModel.refreshHome(account?.uid ?: 0L)
                     }
                 )
