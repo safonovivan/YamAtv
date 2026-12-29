@@ -42,14 +42,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _likeError = MutableStateFlow<String?>(null)
     val likeError: StateFlow<String?> = _likeError.asStateFlow()
 
-    /** Одноразовое сообщение для тоста на экране (результат обновления «Мне нравится»). */
+    /** Одноразовое сообщение для тоста на экране (результат обновления Главной). */
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
 
     private var loadedUid: Long = 0L
     private val likesInFlight = mutableSetOf<String>()
     private var likeErrorJob: Job? = null
-    private var likesRefreshJob: Job? = null
+    private var homeRefreshJob: Job? = null
     private var tuningSaveInFlight = false
 
     fun load(uid: Long, force: Boolean = false) {
@@ -90,22 +90,37 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Принудительное обновление только списка «Мне нравится» (долгий OK на «Все» этой полосы).
-     * Остальные блоки Главной не перезагружаются; при ошибке список остаётся прежним.
+     * Принудительное обновление всех полос Главной (долгий OK на «Главная» в сайдбаре):
+     * «Мне нравится», «Мои плейлисты» (свои и сохранённые чужие), «Новинки», «Хиты».
+     * Настройки Волны и аккаунт не перезагружаются; при ошибке неудачная полоса остаётся прежней.
      */
-    fun refreshLikes(uid: Long) {
+    fun refreshHome(uid: Long) {
         if (uid <= 0) return
-        if (likesRefreshJob?.isActive == true) return
-        likesRefreshJob = viewModelScope.launch {
-            val result = try {
-                Result.success(repository.likedTracks(uid))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+        if (homeRefreshJob?.isActive == true) return
+        homeRefreshJob = viewModelScope.launch {
+            val likesDeferred = async { runCatching { repository.likedTracks(uid) } }
+            val playlistsDeferred = async { runCatching { repository.userPlaylists(uid) } }
+            val likedPlaylistsDeferred = async { runCatching { repository.likedPlaylists(uid) } }
+            val newReleasesDeferred = async { runCatching { repository.newReleaseAlbums() } }
+            val chartDeferred = async { runCatching { repository.chart() } }
+            val outcome = homeRefreshResult(
+                current = _state.value,
+                likedTracks = likesDeferred.await(),
+                playlists = playlistsDeferred.await(),
+                likedPlaylists = likedPlaylistsDeferred.await(),
+                newAlbums = newReleasesDeferred.await(),
+                chartTracks = chartDeferred.await()
+            )
+            _state.update { current ->
+                current.copy(
+                    likedTracks = outcome.likedTracks,
+                    playlists = outcome.playlists,
+                    likedPlaylists = outcome.likedPlaylists,
+                    newAlbums = outcome.newAlbums,
+                    chartTracks = outcome.chartTracks,
+                    error = if (outcome.allSucceeded) null else current.error
+                )
             }
-            val outcome = likesRefreshResult(_state.value.likedTracks, result)
-            _state.update { it.copy(likedTracks = outcome.tracks) }
             _toast.value = outcome.toast
         }
     }
@@ -188,22 +203,40 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-internal const val LIKES_REFRESH_OK = "Список «Мне нравится» обновлён"
-internal const val LIKES_REFRESH_FAILED = "Не удалось обновить «Мне нравится»"
+internal const val HOME_REFRESH_OK = "Главная обновлена"
+internal const val HOME_REFRESH_FAILED = "Не удалось обновить Главную"
 
-internal data class LikesRefreshOutcome(val tracks: List<Track>, val toast: String)
-
-/** Результат обновления «Мне нравится»: при успехе — новый список, при ошибке — прежний и текст тоста. */
-internal fun likesRefreshResult(
-    current: List<Track>,
-    result: Result<List<Track>>
-): LikesRefreshOutcome = result.fold(
-    onSuccess = { LikesRefreshOutcome(it, LIKES_REFRESH_OK) },
-    onFailure = { error ->
-        val reason = error.message?.takeIf { it.isNotBlank() }
-        LikesRefreshOutcome(
-            tracks = current,
-            toast = if (reason != null) "$LIKES_REFRESH_FAILED: $reason" else LIKES_REFRESH_FAILED
-        )
-    }
+internal data class HomeRefreshOutcome(
+    val likedTracks: List<Track>,
+    val playlists: List<Playlist>,
+    val likedPlaylists: List<Playlist>,
+    val newAlbums: List<Album>,
+    val chartTracks: List<Track>,
+    val allSucceeded: Boolean,
+    val toast: String
 )
+
+/**
+ * Результат обновления полос Главной: удачные блоки заменяются новыми данными,
+ * неудачные остаются прежними; тост — только общий итог без причины.
+ */
+internal fun homeRefreshResult(
+    current: HomeUiState,
+    likedTracks: Result<List<Track>>,
+    playlists: Result<List<Playlist>>,
+    likedPlaylists: Result<List<Playlist>>,
+    newAlbums: Result<List<Album>>,
+    chartTracks: Result<List<Track>>
+): HomeRefreshOutcome {
+    val allSucceeded = listOf(likedTracks, playlists, likedPlaylists, newAlbums, chartTracks)
+        .all { it.isSuccess }
+    return HomeRefreshOutcome(
+        likedTracks = likedTracks.getOrElse { current.likedTracks },
+        playlists = playlists.getOrElse { current.playlists },
+        likedPlaylists = likedPlaylists.getOrElse { current.likedPlaylists },
+        newAlbums = newAlbums.getOrElse { current.newAlbums },
+        chartTracks = chartTracks.getOrElse { current.chartTracks },
+        allSucceeded = allSucceeded,
+        toast = if (allSucceeded) HOME_REFRESH_OK else HOME_REFRESH_FAILED
+    )
+}

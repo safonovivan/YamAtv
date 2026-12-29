@@ -129,7 +129,6 @@ fun HomeScreen(
     onStartWave: () -> Unit,
     onOpenGenres: (originKey: String) -> Unit,
     onOpenAll: (rowId: String, originKey: String) -> Unit,
-    onRefreshLikes: () -> Unit,
     onOpenItem: (rowId: String, item: DemoItem, originKey: String) -> Unit
 ) {
     val slot = "content:${AppSection.HOME.id}"
@@ -242,7 +241,6 @@ fun HomeScreen(
                         slot = slot,
                         coordinator = coordinator,
                         onSeeAll = { onOpenAll(row.id, "home:row:${row.id}:all") },
-                        onSeeAllLongClick = if (row.id == "likes") onRefreshLikes else null,
                         onItemClick = { item ->
                             onOpenItem(row.id, item, "home:row:${row.id}:${item.id}")
                         }

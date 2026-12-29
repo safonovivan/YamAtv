@@ -28,7 +28,8 @@ val SidebarWidth = 160.dp
 fun Sidebar(
     selected: AppSection,
     coordinator: FocusCoordinator,
-    onSelect: (AppSection) -> Unit
+    onSelect: (AppSection) -> Unit,
+    onHomeLongClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -52,6 +53,7 @@ fun Sidebar(
                 label = section.label,
                 selected = selected == section,
                 onClick = { onSelect(section) },
+                onLongClick = if (section == AppSection.HOME) onHomeLongClick else null,
                 modifier = Modifier.focusTarget(
                     key = "sidebar:${section.id}",
                     slot = "sidebar",

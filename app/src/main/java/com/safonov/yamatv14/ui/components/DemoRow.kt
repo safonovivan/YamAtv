@@ -54,7 +54,6 @@ fun DemoRow(
     coordinator: FocusCoordinator,
     modifier: Modifier = Modifier,
     onSeeAll: (() -> Unit)? = null,
-    onSeeAllLongClick: (() -> Unit)? = null,
     onItemClick: (DemoItem) -> Unit = {}
 ) {
     val density = LocalDensity.current
@@ -81,7 +80,6 @@ fun DemoRow(
                     item(key = "see-all") {
                         SeeAllCard(
                             onClick = onSeeAll,
-                            onLongClick = onSeeAllLongClick,
                             modifier = Modifier.focusTarget(
                                 key = "$rowKey:all",
                                 slot = slot,

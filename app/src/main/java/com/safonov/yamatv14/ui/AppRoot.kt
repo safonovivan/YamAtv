@@ -294,20 +294,24 @@ private fun AuthorizedRoot(
         if (uid > 0) homeViewModel.load(uid)
     }
 
-    // Тост с результатом ручного обновления «Мне нравится» (P7-01).
+    // Тост с результатом ручного обновления Главной (долгий OK на «Главная» в сайдбаре).
     LaunchedEffect(homeToast) {
         val message = homeToast ?: return@LaunchedEffect
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         homeViewModel.consumeToast()
     }
 
-    // Если после обновления «Мне нравится» список опустел и полоса исчезла с фокусом на ней —
-    // возвращаем фокус на первый элемент Главной (N-07).
+    // Если после обновления полос Главной исчез элемент (полоса или карточка), на котором был
+    // фокус, — возвращаем фокус на первый элемент Главной (N-07).
     LaunchedEffect(homeRows) {
-        val key = coordinator.currentKey
-        if (key != null && key.startsWith("home:row:likes:") && homeRows.none { it.id == "likes" }) {
-            coordinator.request(AppSection.HOME.firstFocusKey)
-        }
+        val key = coordinator.currentKey ?: return@LaunchedEffect
+        if (!key.startsWith("home:row:")) return@LaunchedEffect
+        val rowId = key.removePrefix("home:row:").substringBefore(":")
+        val row = homeRows.firstOrNull { it.id == rowId }
+        val exists = row != null && (
+            key == "home:row:$rowId:all" || row.items.any { "home:row:$rowId:${it.id}" == key }
+            )
+        if (!exists) coordinator.request(AppSection.HOME.firstFocusKey)
     }
 
     var section by rememberSaveable { mutableStateOf(AppSection.HOME) }
@@ -821,7 +825,11 @@ private fun AuthorizedRoot(
                 Sidebar(
                     selected = if (playerOpen) AppSection.PLAYER else section,
                     coordinator = coordinator,
-                    onSelect = { target -> openSection(target, "sidebar:${target.id}") }
+                    onSelect = { target -> openSection(target, "sidebar:${target.id}") },
+                    onHomeLongClick = {
+                        openSection(AppSection.HOME, "sidebar:home")
+                        homeViewModel.refreshHome(account?.uid ?: 0L)
+                    }
                 )
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     stateHolder.SaveableStateProvider(contentId) {
@@ -870,9 +878,6 @@ private fun AuthorizedRoot(
                                 onOpenAll = { rowId, origin ->
                                     val row = homeRows.firstOrNull { it.id == rowId }
                                     if (row != null) openAll(row, origin)
-                                },
-                                onRefreshLikes = {
-                                    homeViewModel.refreshLikes(account?.uid ?: 0L)
                                 },
                                 onOpenItem = { rowId, item, originKey ->
                                     openItem(rowId, item, originKey)

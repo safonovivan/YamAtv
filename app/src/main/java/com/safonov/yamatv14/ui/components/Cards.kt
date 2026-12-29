@@ -67,10 +67,12 @@ fun SidebarItem(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     Card(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier.fillMaxWidth().height(52.dp),
         shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
         colors = CardDefaults.colors(
@@ -172,12 +174,10 @@ val DemoCardHeight = 212.dp
 fun SeeAllCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onLongClick: (() -> Unit)? = null,
     label: String = "Все"
 ) {
     Card(
         onClick = onClick,
-        onLongClick = onLongClick,
         modifier = modifier.width(DemoCardWidth).height(DemoCardHeight),
         shape = CardDefaults.shape(RoundedCornerShape(14.dp)),
         colors = cardColors(),
