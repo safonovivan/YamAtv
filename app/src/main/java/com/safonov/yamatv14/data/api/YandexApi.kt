@@ -7,6 +7,15 @@ import com.safonov.yamatv14.data.model.GenreGroup
 import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.data.trends.TRENDS_SKELETON_PATH
+import com.safonov.yamatv14.data.trends.TrendsBlock
+import com.safonov.yamatv14.data.trends.TrendsItem
+import com.safonov.yamatv14.data.trends.TrendsItemKind
+import com.safonov.yamatv14.data.trends.parseTrendsItems
+import com.safonov.yamatv14.data.trends.parseTrendsSkeleton
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -351,6 +360,42 @@ class YandexApi(
         )
         val albums = parseObject(body).optJSONArray("result") ?: return emptyList()
         return albums.objects().mapNotNull { parseAlbum(it) }
+    }
+
+    /**
+     * «Тренды»: скелетон `GET /landing/skeleton/mobile_popular` (TABS → вкладки → ленты)
+     * и содержимое каждой ленты по её `data.source.uri` (параллельно).
+     */
+    suspend fun trendsBlocks(token: String): List<TrendsBlock> = coroutineScope {
+        val blocks = parseTrendsSkeleton(network.get(TRENDS_SKELETON_PATH, token))
+        blocks.map { block ->
+            async {
+                val items = block.sourceUri?.let { uri ->
+                    runCatching { trendsBlockItems(token, uri) }.getOrDefault(emptyList())
+                }.orEmpty()
+                block.copy(items = items)
+            }
+        }.awaitAll()
+    }
+
+    private suspend fun trendsBlockItems(token: String, uri: String): List<TrendsItem> {
+        val body = network.get(uri, token)
+        val items = runCatching { parseTrendsItems(body) }.getOrDefault(emptyList())
+        if (items.isNotEmpty()) return items
+        // Чарт: /landing/block/chart → { chart: { tracks: [...] } }
+        val chart = runCatching { JSONObject(body).optJSONObject("chart") }.getOrNull()
+            ?: return emptyList()
+        val tracks = chart.optJSONArray("tracks") ?: return emptyList()
+        return resolveTracks(token, tracks).map { track ->
+            TrendsItem(
+                id = "track:${track.id}",
+                kind = TrendsItemKind.TRACK,
+                title = track.title,
+                subtitle = track.artist,
+                coverUri = track.coverUri,
+                track = track
+            )
+        }
     }
 
     private suspend fun resolveTracks(token: String, items: JSONArray): List<Track> {

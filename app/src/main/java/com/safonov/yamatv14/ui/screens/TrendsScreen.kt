@@ -1,0 +1,181 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.tv.material3.ExperimentalTvMaterial3Api::class
+)
+
+package com.safonov.yamatv14.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import com.safonov.yamatv14.data.trends.TrendsBlock
+import com.safonov.yamatv14.data.trends.TrendsItem
+import com.safonov.yamatv14.ui.components.DemoItem
+import com.safonov.yamatv14.ui.components.DemoRow
+import com.safonov.yamatv14.ui.components.RowPadding
+import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import com.safonov.yamatv14.ui.focus.VerticalBringIntoViewSpec
+import com.safonov.yamatv14.ui.focus.focusTarget
+import com.safonov.yamatv14.ui.navigation.AppSection
+import com.safonov.yamatv14.ui.theme.Yam
+
+internal const val TRENDS_RETRY_KEY = "trends:retry"
+
+/**
+ * «Тренды»: серверные ленты скелетона mobile_popular (кроме «Топ концертов» и
+ * «Альбомов с видеошотами»). Ленты приходят с сервера при каждом открытии экрана.
+ */
+@Composable
+fun TrendsScreen(
+    coordinator: FocusCoordinator,
+    blocks: List<TrendsBlock>,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onOpenItem: (blockId: String, item: TrendsItem, originKey: String) -> Unit
+) {
+    val slot = "content:${AppSection.TRENDS.id}"
+    val listState = rememberLazyListState()
+    val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
+    val bringSpec = remember(marginPx, listState, coordinator) {
+        VerticalBringIntoViewSpec(
+            marginPx = marginPx,
+            topKeys = emptySet(),
+            coordinator = coordinator,
+            listState = listState
+        )
+    }
+
+    // После загрузки переводим фокус на первую карточку «Трендов», если фокус в сайдбаре.
+    LaunchedEffect(loading, blocks) {
+        if (loading) return@LaunchedEffect
+        val current = coordinator.currentKey
+        if (current == null || current.startsWith("sidebar:")) {
+            val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: return@LaunchedEffect
+            coordinator.request("trends:row:${firstBlock.id}:${firstBlock.items.first().id}")
+        }
+    }
+
+    CompositionLocalProvider(LocalBringIntoViewSpec provides bringSpec) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "top") {
+                Column(Modifier.padding(horizontal = RowPadding)) {
+                    Text(
+                        text = AppSection.TRENDS.label,
+                        color = Yam.TextPrimary,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (loading) {
+                        Text(
+                            text = "Загружаем «Тренды»…",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    } else if (error != null) {
+                        Text(
+                            text = "Не удалось загрузить «Тренды»: $error",
+                            color = Yam.Love,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+            if (!loading && blocks.isEmpty() && error != null) {
+                item(key = "retry") {
+                    TrendsRetryCard(coordinator = coordinator, slot = slot, onRetry = onRetry)
+                }
+            }
+            items(blocks, key = { it.id }) { block ->
+                DemoRow(
+                    title = block.title,
+                    items = block.items.map { DemoItem(it.id, it.title, it.subtitle, it.coverUri) },
+                    rowKey = "trends:row:${block.id}",
+                    slot = slot,
+                    coordinator = coordinator,
+                    onItemClick = { demoItem ->
+                        val trendsItem = block.items.firstOrNull { it.id == demoItem.id }
+                            ?: return@DemoRow
+                        onOpenItem(block.id, trendsItem, "trends:row:${block.id}:${demoItem.id}")
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendsRetryCard(
+    coordinator: FocusCoordinator,
+    slot: String,
+    onRetry: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onRetry,
+        modifier = Modifier
+            .padding(horizontal = RowPadding)
+            .fillMaxWidth()
+            .height(52.dp)
+            .focusTarget(
+                key = TRENDS_RETRY_KEY,
+                slot = slot,
+                coordinator = coordinator,
+                exitsLeft = true
+            ),
+        shape = CardDefaults.shape(shape),
+        colors = CardDefaults.colors(
+            containerColor = Yam.Surface,
+            focusedContainerColor = Yam.SurfaceHigh
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                shape = shape
+            ),
+            focusedBorder = Border(
+                border = BorderStroke(2.dp, Yam.Accent),
+                shape = shape
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(text = "Повторить", color = Yam.TextPrimary, fontSize = 16.sp)
+        }
+    }
+}

@@ -51,6 +51,8 @@ import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.rotor.RotorTheme
 import com.safonov.yamatv14.data.settings.WaveMode
+import com.safonov.yamatv14.data.trends.TrendsItem
+import com.safonov.yamatv14.data.trends.TrendsItemKind
 import com.safonov.yamatv14.data.update.UpdateRelease
 import com.safonov.yamatv14.data.update.UpdateState
 import com.safonov.yamatv14.player.QueueKind
@@ -65,12 +67,14 @@ import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import com.safonov.yamatv14.ui.focus.FocusRequestHost
 import com.safonov.yamatv14.ui.focus.MarginBringIntoViewSpec
 import com.safonov.yamatv14.ui.home.HomeViewModel
+import com.safonov.yamatv14.ui.trends.TrendsViewModel
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.screens.AllItemsScreen
 import com.safonov.yamatv14.ui.screens.DetailScreen
 import com.safonov.yamatv14.ui.screens.HomeScreen
 import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
+import com.safonov.yamatv14.ui.screens.TrendsScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
 import com.safonov.yamatv14.ui.screens.PLAYER_QUEUE_KEY_PREFIX
@@ -260,6 +264,8 @@ private fun AuthorizedRoot(
     val token = container.authStore.getToken().orEmpty()
     val homeViewModel: HomeViewModel = viewModel(key = "home-$token")
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
+    val trendsViewModel: TrendsViewModel = viewModel(key = "trends-$token")
+    val trendsState by trendsViewModel.state.collectAsStateWithLifecycle()
     val tuningError by homeViewModel.tuningError.collectAsStateWithLifecycle()
     val likeError by homeViewModel.likeError.collectAsStateWithLifecycle()
     val homeToast by homeViewModel.toast.collectAsStateWithLifecycle()
@@ -351,6 +357,10 @@ private fun AuthorizedRoot(
 
     val nestedSection = nestedPage?.let { id -> AppSection.entries.firstOrNull { it.id == id } }
     val contentSection = nestedSection ?: section
+    // «Тренды»: свежий запрос серверных лент при каждом входе в раздел.
+    LaunchedEffect(contentSection) {
+        if (contentSection == AppSection.TRENDS) trendsViewModel.load()
+    }
     val allRow: DemoRowData? = allRowId?.let { id -> homeRows.firstOrNull { it.id == id } }
     val detailTarget = detailState.target
     val activeDetailKey = detailKey?.takeIf { it == detailTarget?.key }
@@ -653,6 +663,56 @@ private fun AuthorizedRoot(
             coordinator.request(detailTopKey(target.key))
         }
 
+        fun openDetail(target: DetailTarget, originKey: String) {
+            detailViewModel.open(target)
+            detailKey = target.key
+            detailOrigin = originKey
+            coordinator.request(detailTopKey(target.key))
+        }
+
+        /** Открытие карточки ленты «Трендов»: плейлист/альбом — детальный экран, трек — очередь. */
+        fun openTrendsItem(blockId: String, item: TrendsItem, originKey: String) {
+            when (item.kind) {
+                TrendsItemKind.PLAYLIST -> {
+                    if (item.ownerUid <= 0L || item.playlistKind <= 0) return
+                    openDetail(
+                        target = DetailTarget(
+                            key = "playlist:${item.ownerUid}:${item.playlistKind}",
+                            kind = DetailKind.PLAYLIST,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            ownerUid = item.ownerUid,
+                            playlistKind = item.playlistKind
+                        ),
+                        originKey = originKey
+                    )
+                }
+                TrendsItemKind.ALBUM -> {
+                    if (item.albumId.isBlank()) return
+                    openDetail(
+                        target = DetailTarget(
+                            key = "album:${item.albumId}",
+                            kind = DetailKind.ALBUM,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            albumId = item.albumId
+                        ),
+                        originKey = originKey
+                    )
+                }
+                TrendsItemKind.TRACK -> {
+                    val track = item.track ?: return
+                    val block = trendsState.blocks.firstOrNull { it.id == blockId }
+                    val tracks = block?.items
+                        ?.mapNotNull { if (it.kind == TrendsItemKind.TRACK) it.track else null }
+                        ?.ifEmpty { null }
+                        ?: listOf(track)
+                    openTrack(track, tracks, originKey, QueueKind.HITS, "Тренды")
+                }
+                else -> Unit
+            }
+        }
+
         fun openSection(target: AppSection, originKey: String) {
             if (target == AppSection.PLAYER) {
                 openPlayer(originKey)
@@ -895,6 +955,16 @@ private fun AuthorizedRoot(
                                 },
                                 onOpenItem = { rowId, item, originKey ->
                                     openItem(rowId, item, originKey)
+                                }
+                            )
+                            contentSection == AppSection.TRENDS -> TrendsScreen(
+                                coordinator = coordinator,
+                                blocks = trendsState.blocks,
+                                loading = trendsState.loading,
+                                error = trendsState.error,
+                                onRetry = { trendsViewModel.load() },
+                                onOpenItem = { blockId, item, originKey ->
+                                    openTrendsItem(blockId, item, originKey)
                                 }
                             )
                             contentSection == AppSection.PLAYER -> Unit

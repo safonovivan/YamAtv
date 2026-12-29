@@ -11,6 +11,7 @@ import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.rotor.parseRotorSeeds
+import com.safonov.yamatv14.data.trends.TrendsBlock
 import kotlinx.coroutines.CancellationException
 
 class MusicRepository(
@@ -125,6 +126,9 @@ class MusicRepository(
     suspend fun chart(): List<Track> = api.chart(requireToken())
 
     suspend fun newReleaseAlbums(): List<Album> = api.newReleaseAlbums(requireToken())
+
+    /** «Тренды»: серверные ленты скелетона mobile_popular (кроме «Топ концертов» и «Альбомов с видеошотами»). */
+    suspend fun trendsBlocks(): List<TrendsBlock> = api.trendsBlocks(requireToken())
 
     suspend fun playlistTracks(ownerUid: Long, kind: Int): List<Track> =
         if (ownerUid <= 0) emptyList() else api.playlistTracks(requireToken(), ownerUid, kind)
