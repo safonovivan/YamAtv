@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -357,62 +358,16 @@ fun PlayerOverlay(
                     }
                 }
             } else {
-                Column(Modifier.padding(horizontal = 40.dp)) {
-                    Text(
-                        text = "Плеер",
-                        color = Yam.TextPrimary,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Нет активного трека — выберите трек или запустите Волну",
-                        color = Yam.TextSecondary,
-                        fontSize = 14.sp
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.padding(horizontal = 40.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    PlayerRoundButton(
-                        icon = Icons.Rounded.SkipPrevious,
-                        description = "Previous",
-                        key = "player:prev",
-                        slot = slot,
-                        coordinator = coordinator,
-                        size = 58,
-                        onClick = onPrev
-                    )
-                    Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
-                        PlayerRoundButton(
-                            icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            description = "Play/Pause",
-                            key = AppSection.PLAYER.firstFocusKey,
-                            slot = slot,
-                            coordinator = coordinator,
-                            size = 78,
-                            onClick = onTogglePlayPause,
-                            focusedScale = 1f
-                        )
-                        if (isBuffering) {
-                            CircularProgressIndicator(
-                                color = Yam.Accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(92.dp)
-                            )
-                        }
-                    }
-                    PlayerRoundButton(
-                        icon = Icons.Rounded.SkipNext,
-                        description = "Next",
-                        key = "player:next",
-                        slot = slot,
-                        coordinator = coordinator,
-                        size = 58,
-                        onClick = onNext
+                    Text(
+                        text = "Нет ничего для воспроизведения",
+                        color = Yam.TextSecondary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -449,14 +404,6 @@ fun PlayerOverlay(
                         }
                     }
                 }
-            } else {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Back — закрыть плеер",
-                    color = Yam.TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 40.dp)
-                )
             }
         }
     }
