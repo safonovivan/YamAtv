@@ -48,7 +48,8 @@ fun SectionScreen(
     onOpenSearchTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
     onOpenHistoryTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
     onOpenGenreFlow: (List<Track>, String, String) -> Unit = { _, _, _ -> },
-    overlayOpen: Boolean = false
+    overlayOpen: Boolean = false,
+    settingsResetSignal: Int = 0
 ) {
     when (section) {
         AppSection.SEARCH -> SearchScreen(
@@ -73,7 +74,8 @@ fun SectionScreen(
             accountError = accountError,
             onLogout = onLogout,
             onSelectAccount = onSelectAccount,
-            onAddAccount = onAddAccount
+            onAddAccount = onAddAccount,
+            resetSignal = settingsResetSignal
         )
         else -> RowsScreen(section, coordinator)
     }

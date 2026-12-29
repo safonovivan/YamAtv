@@ -112,7 +112,9 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     accounts: List<AuthAccount> = listOfNotNull(account),
     onSelectAccount: (Long) -> Unit = {},
-    onAddAccount: () -> Unit = {}
+    onAddAccount: () -> Unit = {},
+    /** Счётчик входов в «Настройки» (R-083): при каждом изменении список начинается с шапки. */
+    resetSignal: Int = 0
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -185,6 +187,7 @@ fun SettingsScreen(
         if (!immediate) coordinator.request(KEY_LOGOUT)
     }
 
+    // «Настройки» всегда открываются с начала (R-083): список создаётся с нулевой позиции.
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val marginPx = with(density) { RowPadding.toPx() }
@@ -206,9 +209,20 @@ fun SettingsScreen(
             bottomMarginByKey = mapOf(KEY_LOGOUT to logoutBottomPx)
         )
     }
-    LaunchedEffect(Unit) {
-        // Первый вход в «Настройки»: фокус по умолчанию — на «Выйти из аккаунта» (конец списка).
-        // В LazyColumn элемент должен попасть в композицию, поэтому докручиваем список до конца.
+    LaunchedEffect(Unit, resetSignal) {
+        // «Настройки» всегда открываются с начала (R-083): при каждом входе поднимаем список
+        // к шапке (это закрывает и повторный выбор уже открытых «Настроек» из сайдбара).
+        // Верхняя строка с первым кружком аккаунта после этого снова в композиции.
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+        // Если фокус на «Настройках» не был запрошен явно (повторный вход из сайдбара),
+        // ставим его на первый кружок аккаунта — как при первом открытии.
+        if (resetSignal > 0 && coordinator.currentKey?.startsWith("sidebar:") == true) {
+            coordinator.request(AppSection.SETTINGS.entryFocusKey(accounts), fallback = KEY_LOGOUT)
+        }
+        // Явный запрос фокуса на «Выйти из аккаунта» (например, возврат после сброса)
+        // по-прежнему докручивает список до конца.
         val requested = coordinator.pending?.key
         if (requested == KEY_LOGOUT && !coordinator.isAttached(KEY_LOGOUT)) {
             listState.scrollBy(100_000f)

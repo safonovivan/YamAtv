@@ -1,5 +1,6 @@
 package com.safonov.yamatv14.ui.navigation
 
+import com.safonov.yamatv14.data.auth.AuthAccount
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
@@ -24,6 +25,16 @@ enum class AppSection(
     HISTORY("history", "История", "history:first", Icons.Rounded.History),
     PLAYER("player", "Плеер", "player:playPause", Icons.Rounded.PlayCircle),
     EQUALIZER("equalizer", "Эквалайзер", "equalizer:first", Icons.Rounded.Tune),
-    SETTINGS("settings", "Настройки", "settings:logout", Icons.Rounded.Settings),
-    GENRES("genres", "Жанры", "genres:first", Icons.Rounded.GridView, inSidebar = false)
+    SETTINGS("settings", "Настройки", "settings:account:add", Icons.Rounded.Settings),
+    GENRES("genres", "Жанры", "genres:first", Icons.Rounded.GridView, inSidebar = false);
+
+    /**
+     * Первый элемент контента раздела при входе с сайдбара: «Настройки» всегда открываются
+     * с начала — на первом кружке первого аккаунта (или «+», если аккаунтов нет), а не на
+     * запомненном элементе внизу списка.
+     */
+    fun entryFocusKey(accounts: List<AuthAccount> = emptyList()): String = when (this) {
+        SETTINGS -> accounts.firstOrNull()?.let { "settings:account:${it.uid}" } ?: firstFocusKey
+        else -> firstFocusKey
+    }
 }

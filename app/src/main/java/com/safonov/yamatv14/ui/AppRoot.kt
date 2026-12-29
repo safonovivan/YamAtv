@@ -332,6 +332,9 @@ private fun AuthorizedRoot(
     var detailOrigin by remember { mutableStateOf<String?>(null) }
     var trendsMixOrigin by remember { mutableStateOf<String?>(null) }
     var trendsMixAllOrigin by remember { mutableStateOf<String?>(null) }
+    // R-083: «Настройки» открываются всегда с начала — счётчик открытий заставляет экран
+    // сбросить прокрутку к шапке и поставить фокус на первый кружок аккаунта.
+    var settingsResetSignal by remember { mutableStateOf(0) }
     var waveLoading by remember { mutableStateOf(false) }
     var waveLoadingMore by remember { mutableStateOf(false) }
     var waveRefreshInFlight by remember { mutableStateOf(false) }
@@ -389,7 +392,7 @@ private fun AuthorizedRoot(
         trendsMix != null -> "trendsmix:${trendsMix.key}:top"
         trendsAll != null -> "trendsall:${trendsAll.blockId}:top"
         allRow != null -> "all:${allRow.id}:${allRow.items.first().id}"
-        else -> contentSection.firstFocusKey
+        else -> contentSection.entryFocusKey(accounts)
     }
 
     val marginPx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -400,6 +403,12 @@ private fun AuthorizedRoot(
 
         fun focusContent(page: AppSection) {
             val slot = "content:${page.id}"
+            // «Настройки» всегда открываются с начала (R-083): экран сам прокрутит список
+            // к шапке и поставит фокус на первый кружок аккаунта.
+            if (page == AppSection.SETTINGS) {
+                settingsResetSignal += 1
+                return
+            }
             val saved = coordinator.recall(slot)
             val target = when {
                 coordinator.isAttached(saved) -> saved
@@ -792,6 +801,15 @@ private fun AuthorizedRoot(
             allRowId = null
             section = target
             val slot = "content:${target.id}"
+            // «Настройки» всегда открываются с начала (R-083): сбрасываем сохранённую
+            // прокрутку списка и ставим фокус на первый кружок аккаунта.
+            if (target == AppSection.SETTINGS) {
+                stateHolder.removeState(target.id)
+                settingsResetSignal += 1
+                val entry = target.entryFocusKey(accounts)
+                coordinator.request(entry, fallback = target.firstFocusKey)
+                return
+            }
             coordinator.request(coordinator.recall(slot) ?: target.firstFocusKey, fallback = target.firstFocusKey)
         }
 
@@ -1096,7 +1114,8 @@ private fun AuthorizedRoot(
                                         openTrack(queue.first(), queue, originKey, QueueKind.GENRE, source)
                                     }
                                 },
-                                overlayOpen = playerOpen
+                                overlayOpen = playerOpen,
+                                settingsResetSignal = settingsResetSignal
                             )
                         }
                     }
