@@ -61,6 +61,8 @@ internal const val TRENDS_TYPE_MIXES = "MIXES"
 internal const val TRENDS_TYPE_SKELETON_MIX_METATAG_PREFIX = "music_"
 /** Сколько элементов запрашивать для полного списка полосы подборки (`?count=`; без него — превью из 8). */
 internal const val TRENDS_MIX_BLOCK_ALL_COUNT = 100
+/** «Подборки музыки» вкладки «Тренды» лендинга `main`: `/landing/block/mixes/mixes_music`. */
+internal const val TRENDS_MIXES_MUSIC_PATH = "/landing/block/mixes/mixes_music"
 
 /**
  * Разбор `action.deeplink` карточки-подборки:
@@ -165,7 +167,7 @@ private fun parseTrendsItem(obj: JSONObject): TrendsItem? {
     return when {
         type.contains("playlist") -> parsePlaylistCard(data)
         type.contains("artist") -> parseArtistCard(data)
-        type == "mix" -> parseMixCard(data)
+        type == "mix" || type == "mix_card_item" -> parseMixCard(data)
         type.contains("album") -> parseAlbumCard(data)
         type.contains("track") -> parseTrackCard(data)
         else -> null
@@ -220,7 +222,14 @@ private fun parseArtistObject(artist: JSONObject): TrendsItem? {
 private fun parseMixCard(data: JSONObject): TrendsItem? {
     val id = data.optString("id").takeIf { it.isNotBlank() } ?: return null
     val title = data.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
-    val cover = data.optJSONArray("covers")?.optString(0)?.takeIf { it.isNotBlank() }
+    // `mix` — covers строками, `mix_card_item` («Подборки музыки») — объектами `{uri,color}`.
+    val covers = data.optJSONArray("covers")
+    val firstCover = covers?.opt(0)
+    val cover = when (firstCover) {
+        is JSONObject -> firstCover.optString("uri").takeIf { it.isNotBlank() }
+        is String -> firstCover.takeIf { it.isNotBlank() }
+        else -> null
+    }
     val action = data.optJSONObject("action")
     val deeplink = action?.optString("deeplink")?.takeIf { it.isNotBlank() }
         ?: action?.optString("weblink")?.takeIf { it.isNotBlank() }

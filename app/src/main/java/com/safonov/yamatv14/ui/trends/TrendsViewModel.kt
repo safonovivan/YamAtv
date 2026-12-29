@@ -95,18 +95,18 @@ class TrendsViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * Открыть «Все» ленты: `/landing/block/{blockId}/entities`, а для «Подборок» (MIXES) —
-     * `/landing/block/{blockId}?fullList=true` (entities для неё не работает).
+     * блок «Подборки музыки» `/landing/block/mixes/mixes_music` (entities для неё не работает).
      */
     fun openAll(blockId: String) {
         val block = _state.value.blocks.firstOrNull { it.id == blockId } ?: return
-        val fullList = block.type == TRENDS_TYPE_MIXES
+        val mixesMusic = block.type == TRENDS_TYPE_MIXES
         allJob?.cancel()
         _state.update {
             it.copy(all = TrendsAllState(blockId = blockId, title = block.title, loading = true))
         }
         allJob = viewModelScope.launch {
             try {
-                val items = repository.trendsBlockEntities(blockId, fullList)
+                val items = repository.trendsBlockEntities(blockId, mixesMusic)
                 _state.update { current ->
                     val all = current.all
                     if (all?.blockId != blockId) {

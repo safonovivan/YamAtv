@@ -140,6 +140,22 @@ class TrendsParserTest {
     }
 
     @Test
+    fun items_parsesMixCardItemWithObjectCovers() {
+        val body = """
+            {"items":[{"type":"mix_card_item","data":{"id":"newyear","title":"Новый год","action":{"weblink":"/tag/newyear","deeplink":"yandexmusic://tag/newyear"},"covers":[{"uri":"avatars.yandex.net/get-music-misc/2413828/mixes.covers.fli5YnKIo3vsVYhFYM/%%","color":"#276e9c"}]}}]}
+        """.trimIndent()
+        val item = parseTrendsItems(body).single()
+        assertEquals(TrendsItemKind.MIX, item.kind)
+        assertEquals("mix:newyear", item.id)
+        assertEquals("Новый год", item.title)
+        assertEquals("yandexmusic://tag/newyear", item.deeplink)
+        assertEquals(
+            "https://avatars.yandex.net/get-music-misc/2413828/mixes.covers.fli5YnKIo3vsVYhFYM/600x600",
+            item.coverUri
+        )
+    }
+
+    @Test
     fun items_parsesResultWrappedBlockAndTrackCountFromData() {
         val body = """
             {"invocationInfo":{},"result":{"items":[{"type":"liked_playlist_item","data":{"playlist":{"uid":139954184,"kind":1580,"title":"Генеральная весенняя уборка","cover":{"uri":"music-avatars.music.yandex.net/get-music-user-playlist/11300361/139954184.1580.37573/%%"}},"likesCount":69517,"trackCount":127}}]}}

@@ -7,6 +7,7 @@ import com.safonov.yamatv14.data.model.GenreGroup
 import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
+import com.safonov.yamatv14.data.trends.TRENDS_MIXES_MUSIC_PATH
 import com.safonov.yamatv14.data.trends.TRENDS_SKELETON_PATH
 import com.safonov.yamatv14.data.trends.TRENDS_TYPE_MIXES
 import com.safonov.yamatv14.data.trends.TrendsBlock
@@ -375,23 +376,20 @@ class YandexApi(
         val blocks = parseTrendsSkeleton(network.get(TRENDS_SKELETON_PATH, token))
         blocks.map { block ->
             async {
-                // «Подборки» (MIXES): полный список карточек приходит только с fullList=true.
-                val fullList = block.type == TRENDS_TYPE_MIXES
-                val items = block.sourceUri?.let { uri ->
-                    runCatching { trendsBlockItems(token, uri, fullList) }.getOrDefault(emptyList())
+                // «Подборки» (MIXES): в официальной вкладке «Тренды» (лендинг main) это блок
+                // `mixes_music` (`/landing/block/mixes/mixes_music`) — сезонный список карточек
+                // («Новый год», «Настроения», …), а не устаревший `/landing/block/mixes`.
+                val uri = if (block.type == TRENDS_TYPE_MIXES) TRENDS_MIXES_MUSIC_PATH else block.sourceUri
+                val items = uri?.let { u ->
+                    runCatching { trendsBlockItems(token, u) }.getOrDefault(emptyList())
                 }.orEmpty()
                 block.copy(items = items)
             }
         }.awaitAll()
     }
 
-    private suspend fun trendsBlockItems(
-        token: String,
-        uri: String,
-        fullList: Boolean = false
-    ): List<TrendsItem> {
-        val path = if (fullList) appendFullList(uri) else uri
-        val body = network.get(path, token)
+    private suspend fun trendsBlockItems(token: String, uri: String): List<TrendsItem> {
+        val body = network.get(uri, token)
         val items = runCatching { parseTrendsItems(body) }.getOrDefault(emptyList())
         if (items.isNotEmpty()) return items
         // Чарт: /landing/block/chart → { chart: { tracks: [...] } }
@@ -411,17 +409,17 @@ class YandexApi(
     }
 
     /**
-     * Полный список ленты «Трендов»: `GET /landing/block/{blockId}/entities`,
-     * а для «Подборок» (MIXES) — `GET /landing/block/{blockId}?fullList=true`:
-     * entities для этого блока рвёт соединение (stream reset INTERNAL_ERROR).
+     * Полный список ленты «Трендов»: `GET /landing/block/{blockId}/entities`;
+     * для «Подборок» (MIXES) — блок «Подборки музыки» `/landing/block/mixes/mixes_music`
+     * (сезонный список карточек: «Новый год», «Настроения», … до 10; entities для mixes рвёт соединение).
      */
     suspend fun trendsBlockEntities(
         token: String,
         blockId: String,
-        fullList: Boolean = false
+        mixesMusic: Boolean = false
     ): List<TrendsItem> {
-        val path = if (fullList) {
-            "/landing/block/$blockId?fullList=true"
+        val path = if (mixesMusic) {
+            TRENDS_MIXES_MUSIC_PATH
         } else {
             "/landing/block/$blockId/entities"
         }
@@ -496,8 +494,6 @@ class YandexApi(
         val body = network.get(appendQuery(uri, "count=$count"), token)
         return parseTrendsItems(body)
     }
-
-    private fun appendFullList(uri: String): String = appendQuery(uri, "fullList=true")
 
     private fun appendQuery(uri: String, param: String): String {
         val separator = if (uri.contains('?')) '&' else '?'

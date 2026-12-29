@@ -134,10 +134,11 @@ class MusicRepository(
 
     /**
      * Полный список ленты «Трендов» (для экрана «Все»). Для «Подборок» (MIXES)
-     * вместо entities используется `?fullList=true` (entities для неё рвёт соединение).
+     * используется блок «Подборки музыки» `/landing/block/mixes/mixes_music`
+     * (сезонный список карточек; entities для mixes рвёт соединение).
      */
-    suspend fun trendsBlockEntities(blockId: String, fullList: Boolean = false): List<TrendsItem> =
-        if (blockId.isBlank()) emptyList() else api.trendsBlockEntities(requireToken(), blockId, fullList)
+    suspend fun trendsBlockEntities(blockId: String, mixesMusic: Boolean = false): List<TrendsItem> =
+        if (blockId.isBlank()) emptyList() else api.trendsBlockEntities(requireToken(), blockId, mixesMusic)
 
     /** Содержимое подборки (карточка `mix`) по её `action.deeplink`. */
     suspend fun trendsMixBlocks(deeplink: String): List<TrendsMixBlock> =
