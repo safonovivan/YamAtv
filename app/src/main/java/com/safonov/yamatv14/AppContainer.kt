@@ -17,13 +17,17 @@ import com.safonov.yamatv14.data.settings.RotorSelectionStore
 import com.safonov.yamatv14.data.settings.RowLimitStore
 import com.safonov.yamatv14.data.settings.WaveModeStore
 import com.safonov.yamatv14.data.stream.StreamResolver
-import com.safonov.yamatv14.data.update.UpdateRepository
+import com.safonov.yamatv14.data.update.UpdateManager
 import com.safonov.yamatv14.player.EqualizerController
 import com.safonov.yamatv14.player.PlayerController
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val focus = FocusCoordinator()
     var authStore: AuthStore = AuthStore(appContext)
     val api = YandexApi()
@@ -44,7 +48,7 @@ class AppContainer(context: Context) {
     val equalizer: EqualizerController by lazy {
         EqualizerController(appContext, audioSessionId, equalizerStore)
     }
-    val updates = UpdateRepository()
+    val updateManager = UpdateManager(appContext, appScope)
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
     val streamResolver: StreamResolver by lazy {
         StreamResolver(

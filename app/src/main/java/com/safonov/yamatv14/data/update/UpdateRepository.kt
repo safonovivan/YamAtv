@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** Доступное обновление из последнего релиза на GitHub. */
@@ -23,10 +24,14 @@ data class UpdateRelease(
     val versionCode: Int,
     val apkName: String,
     val apkUrl: String,
-    val sizeBytes: Long?
+    val sizeBytes: Long?,
+    val sha256: String,
+    val releaseName: String,
+    val htmlUrl: String
 )
 
 internal val RELEASE_APK_REGEX = Regex("""^YamAtv-(\d+(?:\.\d+)+)-(\d+)-release\.apk$""")
+private val SHA256_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
 
 /** Разбирает имя APK релиза вида `YamAtv-<versionName>-<versionCode>-release.apk`. */
 fun parseReleaseApkName(fileName: String): Pair<String, Int>? {
@@ -36,42 +41,87 @@ fun parseReleaseApkName(fileName: String): Pair<String, Int>? {
     return versionName to versionCode
 }
 
-/** Разбирает ответ GitHub `releases/latest`: берёт release-APK из вложений релиза. */
+/**
+ * Разбирает ответ GitHub `releases/latest`: берёт release-APK из вложений релиза,
+ * требует контрольную сумму `digest: sha256:…` и HTTPS-ссылку (как в book-receipts).
+ */
 fun parseLatestRelease(json: String): UpdateRelease {
     val root = try {
         JSONObject(json)
     } catch (e: Exception) {
         throw ApiException("Неожиданный ответ GitHub при проверке обновлений.", cause = e)
     }
+    if (root.optBoolean("draft", false) || root.optBoolean("prerelease", false)) {
+        throw ApiException("Релиз ещё не опубликован.")
+    }
     val tag = root.optString("tag_name").trim()
+    val expectedVersion = tag.trimStart('v', 'V')
     val assets: JSONArray = root.optJSONArray("assets") ?: JSONArray()
+    data class Candidate(
+        val name: String,
+        val versionName: String,
+        val versionCode: Int,
+        val url: String,
+        val size: Long?,
+        val digest: String
+    )
+    val candidates = mutableListOf<Candidate>()
     for (i in 0 until assets.length()) {
         val asset = assets.optJSONObject(i) ?: continue
-        val name = asset.optString("name")
+        val name = asset.optString("name").trim()
         val parsed = parseReleaseApkName(name) ?: continue
         val url = asset.optString("browser_download_url").trim()
-        if (url.isBlank()) continue
         val size = asset.optLong("size", 0L).takeIf { it > 0L }
-        return UpdateRelease(
-            tag = tag,
+        candidates += Candidate(
+            name = name,
             versionName = parsed.first,
             versionCode = parsed.second,
-            apkName = name,
-            apkUrl = url,
-            sizeBytes = size
+            url = url,
+            size = size,
+            digest = asset.optString("digest").trim()
         )
     }
-    throw ApiException("В последнем релизе на GitHub не найден APK обновления.")
+    val asset = candidates.firstOrNull { it.versionName == expectedVersion }
+        ?: candidates.firstOrNull()
+        ?: throw ApiException("В последнем релизе на GitHub не найден APK обновления.")
+    if (!asset.url.startsWith("https://")) {
+        throw ApiException("В релизе указана небезопасная ссылка на APK.")
+    }
+    val sha256 = if (asset.digest.startsWith("sha256:", ignoreCase = true)) {
+        asset.digest.substring(7).trim()
+    } else {
+        ""
+    }
+    if (!SHA256_REGEX.matches(sha256)) {
+        throw ApiException("В релизе не указана корректная контрольная сумма APK.")
+    }
+    return UpdateRelease(
+        tag = tag,
+        versionName = asset.versionName,
+        versionCode = asset.versionCode,
+        apkName = asset.name,
+        apkUrl = asset.url,
+        sizeBytes = asset.size,
+        sha256 = sha256.lowercase(),
+        releaseName = root.optString("name").trim().ifBlank { "Версия ${asset.versionName}" },
+        htmlUrl = root.optString("html_url").trim()
+    )
 }
 
 /** Обновление доступно, если versionCode релиза больше установленного. */
 fun hasUpdate(release: UpdateRelease, currentVersionCode: Int): Boolean =
     release.versionCode > currentVersionCode
 
+internal fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+
 /**
  * Проверка и скачивание обновлений по публичным релизам GitHub.
  * Проверка идёт через общий [NetworkClient] (таймауты, ретраи GET),
  * скачивание — отдельным клиентом с увеличенным таймаутом чтения.
+ * Загруженный APK сверяется по SHA-256 и размеру (digest из ответа GitHub).
  */
 class UpdateRepository(
     private val network: NetworkClient = NetworkClient(),
@@ -96,16 +146,21 @@ class UpdateRepository(
 
     /**
      * Скачивает APK в [destFile] (сначала во временный `.part`, затем переименование).
-     * [onProgress] получает процент 0..100, если размер известен, иначе null.
+     * [onProgress] получает скачанные байты и общий размер (или -1, если размер неизвестен).
+     * После загрузки проверяются размер и SHA-256; при ошибке временный файл удаляется.
      */
     suspend fun downloadApk(
         release: UpdateRelease,
         destFile: File,
-        onProgress: (Int?) -> Unit = {}
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): File = withContext(Dispatchers.IO) {
+        if (!SHA256_REGEX.matches(release.sha256)) {
+            throw ApiException("В релизе не указана корректная контрольная сумма APK.")
+        }
         val request = Request.Builder()
             .url(release.apkUrl)
             .header("User-Agent", NetworkClient.USER_AGENT)
+            .header("Accept", "application/octet-stream")
             .get()
             .build()
         val call = downloadClient.newCall(request)
@@ -116,6 +171,7 @@ class UpdateRepository(
         destFile.parentFile?.mkdirs()
         val part = File(destFile.parentFile, destFile.name + ".part")
         try {
+            if (part.exists()) part.delete()
             val response = call.execute()
             response.use { r ->
                 if (!r.isSuccessful) {
@@ -123,35 +179,42 @@ class UpdateRepository(
                 }
                 val body = r.body
                     ?: throw ApiException("Сервер вернул пустой ответ при скачивании обновления.")
-                val total = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes ?: -1L
-                onProgress(if (total > 0L) 0 else null)
+                val total = release.sizeBytes ?: body.contentLength().takeIf { it > 0L } ?: -1L
+                onProgress(0L, total)
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
                 body.byteStream().use { input ->
                     part.outputStream().use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var downloaded = 0L
-                        var lastPercent = -1
+                        val buffer = ByteArray(64 * 1024)
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read < 0) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             downloaded += read
-                            if (total > 0L) {
-                                val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                if (percent != lastPercent) {
-                                    lastPercent = percent
-                                    onProgress(percent)
-                                }
-                            }
+                            onProgress(downloaded, total)
                         }
                     }
+                }
+                val sizeOk = if (release.sizeBytes != null) {
+                    downloaded == release.sizeBytes
+                } else {
+                    total <= 0L || downloaded == total
+                }
+                if (!sizeOk) {
+                    throw ApiException("Размер скачанного файла не совпал.")
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(release.sha256, ignoreCase = true)) {
+                    throw ApiException("Контрольная сумма APK не совпала.")
                 }
                 if (destFile.exists()) destFile.delete()
                 if (!part.renameTo(destFile)) {
                     part.copyTo(destFile, overwrite = true)
                     part.delete()
                 }
-                onProgress(100)
+                onProgress(downloaded, total)
                 destFile
             }
         } catch (e: CancellationException) {

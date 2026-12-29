@@ -6,6 +6,8 @@
 package com.safonov.yamatv14.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -76,6 +78,7 @@ import com.safonov.yamatv14.data.settings.nextCacheLimitMb
 import com.safonov.yamatv14.data.settings.nextRowLimit
 import com.safonov.yamatv14.data.settings.nextWaveMode
 import com.safonov.yamatv14.data.settings.normalizeCacheLimitMb
+import com.safonov.yamatv14.data.update.UpdateState
 import com.safonov.yamatv14.player.AudioCache
 import com.safonov.yamatv14.ui.components.RowPadding
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
@@ -83,6 +86,9 @@ import com.safonov.yamatv14.ui.focus.VerticalBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
 import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
+import com.safonov.yamatv14.ui.update.canRequestPackageInstalls
+import com.safonov.yamatv14.ui.update.launchInstaller
+import com.safonov.yamatv14.ui.update.unknownSourcesSettingsIntent
 
 private const val KEY_UPDATE = "settings:update"
 private const val KEY_CACHE_LIMIT = "settings:cacheLimit"
@@ -109,6 +115,7 @@ fun SettingsScreen(
     onAddAccount: () -> Unit = {}
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val viewModel: SettingsViewModel = viewModel()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
@@ -119,14 +126,51 @@ fun SettingsScreen(
     val waveMode by viewModel.waveMode.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshCacheSize() }
 
+    var installError by remember { mutableStateOf<String?>(null) }
+    var installRequested by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val current = viewModel.updateState.value
+        if (current is UpdateState.Ready && canRequestPackageInstalls(context)) {
+            installError = launchInstaller(context, current.file)
+        }
+    }
+
+    fun tryInstall(ready: UpdateState.Ready) {
+        if (canRequestPackageInstalls(context)) {
+            installError = launchInstaller(context, ready.file)
+        } else {
+            installError = null
+            runCatching { permissionLauncher.launch(unknownSourcesSettingsIntent(context)) }
+                .onFailure { installError = "Не удалось открыть настройки разрешения" }
+        }
+    }
+
+    LaunchedEffect(updateState) {
+        val current = updateState
+        if (installRequested && current is UpdateState.Ready) {
+            installRequested = false
+            tryInstall(current)
+        }
+    }
+
     fun onUpdateAction() {
+        installError = null
         when (val state = updateState) {
-            is UpdateUiState.Idle, is UpdateUiState.UpToDate -> viewModel.checkUpdates()
-            is UpdateUiState.Checking, is UpdateUiState.Downloading -> Unit
-            is UpdateUiState.Available -> viewModel.downloadUpdate()
-            is UpdateUiState.Downloaded -> viewModel.installUpdate()
-            is UpdateUiState.Failed ->
-                if (state.release != null) viewModel.downloadUpdate() else viewModel.checkUpdates()
+            is UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Failed -> {
+                installRequested = false
+                viewModel.checkUpdates()
+            }
+            is UpdateState.Checking, is UpdateState.Downloading -> Unit
+            is UpdateState.Available -> {
+                installRequested = true
+                viewModel.downloadUpdate(state.release)
+            }
+            is UpdateState.Ready -> {
+                installRequested = false
+                tryInstall(state)
+            }
         }
     }
 
@@ -421,7 +465,16 @@ fun SettingsScreen(
                         if (status != null) {
                             Text(
                                 text = status,
-                                color = if (updateState is UpdateUiState.Failed) Yam.Love else Yam.TextSecondary,
+                                color = if (updateState is UpdateState.Failed) Yam.Love else Yam.TextSecondary,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = RowPadding)
+                            )
+                        }
+                        installError?.let { message ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = message,
+                                color = Yam.Love,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(horizontal = RowPadding)
                             )
@@ -817,25 +870,30 @@ private fun UpdateCard(label: String, onClick: () -> Unit, modifier: Modifier = 
     }
 }
 
-private fun updateActionLabel(state: UpdateUiState): String = when (state) {
-    is UpdateUiState.Idle, is UpdateUiState.UpToDate -> "Проверить обновления"
-    is UpdateUiState.Checking -> "Проверка обновлений…"
-    is UpdateUiState.Available -> "Скачать обновление ${state.release.versionName}"
-    is UpdateUiState.Downloading -> state.progress?.let { "Скачивание… $it%" } ?: "Скачивание…"
-    is UpdateUiState.Downloaded -> "Установить обновление ${state.release.versionName}"
-    is UpdateUiState.Failed ->
-        state.release?.let { "Скачать обновление ${it.versionName}" } ?: "Проверить обновления"
+private fun downloadProgressLabel(state: UpdateState.Downloading): String? =
+    if (state.total > 0L) {
+        "Скачивание… ${((state.bytes * 100L) / state.total).coerceIn(0L, 100L)}%"
+    } else {
+        null
+    }
+
+private fun updateActionLabel(state: UpdateState): String = when (state) {
+    is UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Failed -> "Проверить обновления"
+    is UpdateState.Checking -> "Проверка обновлений…"
+    is UpdateState.Available -> "Скачать обновление ${state.release.versionName}"
+    is UpdateState.Downloading -> downloadProgressLabel(state) ?: "Скачивание…"
+    is UpdateState.Ready -> "Установить обновление ${state.release.versionName}"
 }
 
-private fun updateStatusText(state: UpdateUiState): String? = when (state) {
-    is UpdateUiState.Idle -> null
-    is UpdateUiState.Checking -> "Запрашиваем последний релиз на GitHub…"
-    is UpdateUiState.UpToDate -> "Установлена последняя версия"
-    is UpdateUiState.Available ->
+private fun updateStatusText(state: UpdateState): String? = when (state) {
+    is UpdateState.Idle -> null
+    is UpdateState.Checking -> "Запрашиваем последний релиз на GitHub…"
+    is UpdateState.UpToDate -> "Установлена последняя версия"
+    is UpdateState.Available ->
         "Доступно обновление ${state.release.versionName} (${state.release.versionCode})"
-    is UpdateUiState.Downloading -> "Скачиваем APK с GitHub…"
-    is UpdateUiState.Downloaded -> state.hint ?: "Файл скачан — нажмите «Установить»"
-    is UpdateUiState.Failed -> state.message
+    is UpdateState.Downloading -> "Скачиваем и проверяем APK с GitHub…"
+    is UpdateState.Ready -> "Файл скачан и проверен — нажмите «Установить»"
+    is UpdateState.Failed -> state.message
 }
 
 @Composable

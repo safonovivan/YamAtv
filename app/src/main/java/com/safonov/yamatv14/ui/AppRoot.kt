@@ -51,6 +51,8 @@ import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.rotor.RotorTheme
 import com.safonov.yamatv14.data.settings.WaveMode
+import com.safonov.yamatv14.data.update.UpdateRelease
+import com.safonov.yamatv14.data.update.UpdateState
 import com.safonov.yamatv14.player.QueueKind
 import com.safonov.yamatv14.ui.auth.AuthScreen
 import com.safonov.yamatv14.ui.components.DemoItem
@@ -76,6 +78,7 @@ import com.safonov.yamatv14.ui.screens.buildHomeRows
 import com.safonov.yamatv14.ui.screens.detailTopKey
 import com.safonov.yamatv14.ui.screens.detailTrackKey
 import com.safonov.yamatv14.ui.theme.Yam
+import com.safonov.yamatv14.ui.update.AutoUpdateDialog
 
 /** За сколько треков до конца очереди Волны догружается следующая порция. */
 private const val WAVE_PRELOAD_THRESHOLD = 2
@@ -95,6 +98,11 @@ fun AppRoot() {
     var accountError by remember { mutableStateOf<String?>(null) }
     var authNotice by remember { mutableStateOf(startup.second) }
     var addAccountOpen by remember { mutableStateOf(false) }
+
+    // Автопроверка обновлений при запуске: не чаще раза в 24 часа, ошибки молчаливые.
+    LaunchedEffect(Unit) {
+        container.updateManager.autoCheckIfDue()
+    }
 
     // P10-07: после входа (или истечения токена) получаем профиль активного аккаунта и аватар.
     LaunchedEffect(authorized) {
@@ -259,6 +267,7 @@ private fun AuthorizedRoot(
     val rowLimit by container.rowLimit.limit.collectAsStateWithLifecycle()
     val waveMode by container.waveMode.mode.collectAsStateWithLifecycle()
     val rotorSelection by container.rotorSelection.selection.collectAsStateWithLifecycle()
+    val updateState by container.updateManager.state.collectAsStateWithLifecycle()
     val detailViewModel: DetailViewModel = viewModel()
     val detailState by detailViewModel.state.collectAsStateWithLifecycle()
     val player = container.player
@@ -316,6 +325,8 @@ private fun AuthorizedRoot(
     var waveNotice by remember { mutableStateOf<String?>(null) }
     var waveSettingsOpen by remember { mutableStateOf(false) }
     var rotorThemes by remember { mutableStateOf<List<RotorTheme>>(emptyList()) }
+    var dismissedUpdateVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var updateFlowRelease by remember { mutableStateOf<UpdateRelease?>(null) }
     val currentTrack = playerState.currentTrack
     val queueIsWave = playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR
     val repository = container.repository
@@ -708,6 +719,38 @@ private fun AuthorizedRoot(
             }
         }
 
+        // Автообновление (как в book-receipts): показываем диалог на Главной без оверлеев.
+        val updateMainVisible = section == AppSection.HOME && nestedPage == null && allRowId == null &&
+            !detailOpen && !playerOpen && !waveSettingsOpen
+        val autoAvailable = (updateState as? UpdateState.Available)
+            ?.takeIf { !it.manual && it.release.versionName != dismissedUpdateVersion }
+        val autoRelease: UpdateRelease? = when {
+            updateFlowRelease != null &&
+                (updateState is UpdateState.Downloading || updateState is UpdateState.Ready ||
+                    updateState is UpdateState.Failed || updateState is UpdateState.Available) ->
+                updateFlowRelease
+            autoAvailable != null && updateFlowRelease == null -> autoAvailable.release
+            else -> null
+        }
+        val showAutoDialog = updateMainVisible && autoRelease != null
+        val autoDialogReturnKey = remember(showAutoDialog) {
+            if (showAutoDialog) coordinator.currentKey else null
+        }
+        fun restoreFocusAfterUpdateDialog() {
+            val returnKey = autoDialogReturnKey
+            if (returnKey != null && returnKey != "update:primary" && returnKey != "update:secondary") {
+                coordinator.request(returnKey, fallback = AppSection.HOME.firstFocusKey)
+            } else {
+                coordinator.request(AppSection.HOME.firstFocusKey)
+            }
+        }
+        fun dismissAutoDialog() {
+            val release = autoRelease ?: return
+            dismissedUpdateVersion = release.versionName
+            updateFlowRelease = null
+            restoreFocusAfterUpdateDialog()
+        }
+
         // Волна/Ротор: догружаем порцию заранее, в том числе при автопереходе между треками.
         LaunchedEffect(playerState.kind, playerState.currentIndex) {
             if ((playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR) &&
@@ -729,6 +772,7 @@ private fun AuthorizedRoot(
         BackHandler(enabled = true) {
             val current = coordinator.currentKey
             when {
+                showAutoDialog -> dismissAutoDialog()
                 waveSettingsOpen -> closeWaveSettings()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
@@ -756,7 +800,7 @@ private fun AuthorizedRoot(
                 .fillMaxSize()
                 .background(Yam.Background)
                 .onPreviewKeyEvent { event ->
-                    if (waveSettingsOpen) {
+                    if (waveSettingsOpen || showAutoDialog) {
                         false
                     } else {
                         handleDpad(
@@ -915,6 +959,20 @@ private fun AuthorizedRoot(
                     onSelectClassic = { selectClassicWave() },
                     onSelectRotorTheme = { theme -> selectRotorTheme(theme) },
                     onClearError = homeViewModel::clearTuningError
+                )
+            }
+            if (showAutoDialog && autoRelease != null) {
+                AutoUpdateDialog(
+                    manager = container.updateManager,
+                    release = autoRelease,
+                    state = updateState,
+                    coordinator = coordinator,
+                    onStartDownload = { release ->
+                        updateFlowRelease = release
+                        container.updateManager.download(release)
+                    },
+                    onDismiss = { dismissAutoDialog() },
+                    onFinished = { dismissAutoDialog() }
                 )
             }
         }
