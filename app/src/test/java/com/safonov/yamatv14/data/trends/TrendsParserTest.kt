@@ -128,4 +128,69 @@ class TrendsParserTest {
         assertEquals(106946022L, item.ownerUid)
         assertEquals(1019, item.playlistKind)
     }
+
+    @Test
+    fun items_parsesMixCardWithDeeplink() {
+        val body = """
+            {"items":[{"type":"mix","data":{"id":"spring","title":"Весенняя","action":{"weblink":"/tag/spring","deeplink":"yandexmusic://tag/spring"},"covers":["avatars.yandex.net/get-music-misc/49997/mixes.covers.opPKqEiaeD5Q5x2w4O/%%"]}}]}
+        """.trimIndent()
+        val item = parseTrendsItems(body).single()
+        assertEquals(TrendsItemKind.MIX, item.kind)
+        assertEquals("yandexmusic://tag/spring", item.deeplink)
+    }
+
+    @Test
+    fun items_parsesResultWrappedBlockAndTrackCountFromData() {
+        val body = """
+            {"invocationInfo":{},"result":{"items":[{"type":"liked_playlist_item","data":{"playlist":{"uid":139954184,"kind":1580,"title":"Генеральная весенняя уборка","cover":{"uri":"music-avatars.music.yandex.net/get-music-user-playlist/11300361/139954184.1580.37573/%%"}},"likesCount":69517,"trackCount":127}}]}}
+        """.trimIndent()
+        val item = parseTrendsItems(body).single()
+        assertEquals(TrendsItemKind.PLAYLIST, item.kind)
+        assertEquals("playlist:139954184:1580", item.id)
+        assertEquals("Генеральная весенняя уборка", item.title)
+        assertEquals("127 треков", item.subtitle)
+    }
+
+    @Test
+    fun mixLink_routesByDeeplink() {
+        assertEquals(
+            TrendsMixLink.Skeleton("music_moods", fallbackTag = "moods"),
+            parseTrendsMixLink("yandexmusic://metatags/moods")
+        )
+        assertEquals(TrendsMixLink.Tag("spring"), parseTrendsMixLink("yandexmusic://tag/spring"))
+        assertEquals(
+            TrendsMixLink.Promo("5f5f63dacbeb9a3e919dda3f"),
+            parseTrendsMixLink("yandexmusic://post/5f5f63dacbeb9a3e919dda3f")
+        )
+        assertEquals(TrendsMixLink.Skeleton("music_moods"), parseTrendsMixLink("/landing/music_moods"))
+        assertEquals(TrendsMixLink.Unsupported, parseTrendsMixLink(""))
+        assertEquals(TrendsMixLink.Unsupported, parseTrendsMixLink("yandexmusic://unknown/x"))
+    }
+
+    @Test
+    fun promo_parsesAlbumsFromFeedPromotion() {
+        val body = """
+            {"result":{"promoId":"5f5f63dacbeb9a3e919dda3f","title":"Альбомы с эксклюзивными комментариями","heading":"Подборка альбомов","albums":[{"id":45137508,"title":"Попкорн","year":2026,"coverUri":"avatars.yandex.net/get-music-content/16154377/086c9216.a.45137508-2/%%","artists":[{"name":"Антон Завьялов"}]}],"tags":[]}}
+        """.trimIndent()
+        val block = parseTrendsPromo(body) ?: error("block is null")
+        assertEquals("promo_5f5f63dacbeb9a3e919dda3f", block.id)
+        assertEquals("Подборка альбомов", block.title)
+        val item = block.items.single()
+        assertEquals(TrendsItemKind.ALBUM, item.kind)
+        assertEquals("album:45137508", item.id)
+        assertEquals("Антон Завьялов · 2026", item.subtitle)
+    }
+
+    @Test
+    fun promo_unwrapsAlbumWrappersFromAuthorizedResponse() {
+        val body = """
+            {"result":{"promoId":"5f5f63dacbeb9a3e919dda3f","heading":"Подборка альбомов","albums":[{"album":{"id":45137508,"title":"Попкорн","year":2026,"coverUri":"avatars.yandex.net/get-music-content/16154377/086c9216.a.45137508-2/%%","artists":[{"name":"Антон Завьялов"}]}}]}}
+        """.trimIndent()
+        val block = parseTrendsPromo(body) ?: error("block is null")
+        val item = block.items.single()
+        assertEquals(TrendsItemKind.ALBUM, item.kind)
+        assertEquals("album:45137508", item.id)
+        assertEquals("Попкорн", item.title)
+        assertEquals("Антон Завьялов · 2026", item.subtitle)
+    }
 }

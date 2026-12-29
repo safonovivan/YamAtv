@@ -13,6 +13,7 @@ import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.rotor.parseRotorSeeds
 import com.safonov.yamatv14.data.trends.TrendsBlock
 import com.safonov.yamatv14.data.trends.TrendsItem
+import com.safonov.yamatv14.data.trends.TrendsMixBlock
 import kotlinx.coroutines.CancellationException
 
 class MusicRepository(
@@ -131,9 +132,16 @@ class MusicRepository(
     /** «Тренды»: серверные ленты скелетона mobile_popular (кроме «Топ концертов» и «Альбомов с видеошотами»). */
     suspend fun trendsBlocks(): List<TrendsBlock> = api.trendsBlocks(requireToken())
 
-    /** Полный список ленты «Трендов» (для экрана «Все»). */
-    suspend fun trendsBlockEntities(blockId: String): List<TrendsItem> =
-        if (blockId.isBlank()) emptyList() else api.trendsBlockEntities(requireToken(), blockId)
+    /**
+     * Полный список ленты «Трендов» (для экрана «Все»). Для «Подборок» (MIXES)
+     * вместо entities используется `?fullList=true` (entities для неё рвёт соединение).
+     */
+    suspend fun trendsBlockEntities(blockId: String, fullList: Boolean = false): List<TrendsItem> =
+        if (blockId.isBlank()) emptyList() else api.trendsBlockEntities(requireToken(), blockId, fullList)
+
+    /** Содержимое подборки (карточка `mix`) по её `action.deeplink`. */
+    suspend fun trendsMixBlocks(deeplink: String): List<TrendsMixBlock> =
+        if (deeplink.isBlank()) emptyList() else api.trendsMixBlocks(requireToken(), deeplink)
 
     suspend fun playlistTracks(ownerUid: Long, kind: Int): List<Track> =
         if (ownerUid <= 0) emptyList() else api.playlistTracks(requireToken(), ownerUid, kind)

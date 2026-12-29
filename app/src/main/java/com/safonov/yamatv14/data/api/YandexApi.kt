@@ -8,10 +8,15 @@ import com.safonov.yamatv14.data.model.Playlist
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.data.model.WaveTuning
 import com.safonov.yamatv14.data.trends.TRENDS_SKELETON_PATH
+import com.safonov.yamatv14.data.trends.TRENDS_TYPE_MIXES
 import com.safonov.yamatv14.data.trends.TrendsBlock
 import com.safonov.yamatv14.data.trends.TrendsItem
 import com.safonov.yamatv14.data.trends.TrendsItemKind
+import com.safonov.yamatv14.data.trends.TrendsMixBlock
+import com.safonov.yamatv14.data.trends.TrendsMixLink
 import com.safonov.yamatv14.data.trends.parseTrendsItems
+import com.safonov.yamatv14.data.trends.parseTrendsMixLink
+import com.safonov.yamatv14.data.trends.parseTrendsPromo
 import com.safonov.yamatv14.data.trends.parseTrendsSkeleton
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -370,16 +375,23 @@ class YandexApi(
         val blocks = parseTrendsSkeleton(network.get(TRENDS_SKELETON_PATH, token))
         blocks.map { block ->
             async {
+                // «Подборки» (MIXES): полный список карточек приходит только с fullList=true.
+                val fullList = block.type == TRENDS_TYPE_MIXES
                 val items = block.sourceUri?.let { uri ->
-                    runCatching { trendsBlockItems(token, uri) }.getOrDefault(emptyList())
+                    runCatching { trendsBlockItems(token, uri, fullList) }.getOrDefault(emptyList())
                 }.orEmpty()
                 block.copy(items = items)
             }
         }.awaitAll()
     }
 
-    private suspend fun trendsBlockItems(token: String, uri: String): List<TrendsItem> {
-        val body = network.get(uri, token)
+    private suspend fun trendsBlockItems(
+        token: String,
+        uri: String,
+        fullList: Boolean = false
+    ): List<TrendsItem> {
+        val path = if (fullList) appendFullList(uri) else uri
+        val body = network.get(path, token)
         val items = runCatching { parseTrendsItems(body) }.getOrDefault(emptyList())
         if (items.isNotEmpty()) return items
         // Чарт: /landing/block/chart → { chart: { tracks: [...] } }
@@ -399,12 +411,79 @@ class YandexApi(
     }
 
     /**
-     * Полный список ленты «Трендов»: `GET /landing/block/{blockId}/entities`
-     * (превью из скелетона отдаёт только 8 элементов, здесь — весь список).
+     * Полный список ленты «Трендов»: `GET /landing/block/{blockId}/entities`,
+     * а для «Подборок» (MIXES) — `GET /landing/block/{blockId}?fullList=true`:
+     * entities для этого блока рвёт соединение (stream reset INTERNAL_ERROR).
      */
-    suspend fun trendsBlockEntities(token: String, blockId: String): List<TrendsItem> {
-        val body = network.get("/landing/block/$blockId/entities", token)
-        return parseTrendsItems(body)
+    suspend fun trendsBlockEntities(
+        token: String,
+        blockId: String,
+        fullList: Boolean = false
+    ): List<TrendsItem> {
+        val path = if (fullList) {
+            "/landing/block/$blockId?fullList=true"
+        } else {
+            "/landing/block/$blockId/entities"
+        }
+        return parseTrendsItems(network.get(path, token))
+    }
+
+    /**
+     * Содержимое подборки (карточка `mix`): по `action.deeplink` карточки —
+     * скелетон метатега/тега (`/landing/skeleton/{id}`) с блоками `source.uri`,
+     * для тегов без скелетона — `/landing-blocks/metatags/{tag}/playlists`,
+     * для редакционных постов — `GET /feed/promotions/{id}`.
+     */
+    suspend fun trendsMixBlocks(token: String, deeplink: String): List<TrendsMixBlock> {
+        val blocks = when (val link = parseTrendsMixLink(deeplink)) {
+            is TrendsMixLink.Skeleton -> {
+                val fromSkeleton = loadTrendsMixSkeleton(token, link.id)
+                if (fromSkeleton.isNotEmpty()) fromSkeleton
+                else link.fallbackTag?.let { listOfNotNull(loadTrendsMixTagBlock(token, it)) }.orEmpty()
+            }
+            is TrendsMixLink.Tag -> {
+                val fromSkeleton = loadTrendsMixSkeleton(token, "tag_${link.id}")
+                if (fromSkeleton.isNotEmpty()) fromSkeleton
+                else listOfNotNull(loadTrendsMixTagBlock(token, link.id))
+            }
+            is TrendsMixLink.Promo -> listOfNotNull(loadTrendsPromoBlock(token, link.id))
+            TrendsMixLink.Unsupported -> emptyList()
+        }
+        return blocks.filter { it.items.isNotEmpty() }
+    }
+
+    private suspend fun loadTrendsMixSkeleton(token: String, skeletonId: String): List<TrendsMixBlock> =
+        coroutineScope {
+            val blocks = runCatching {
+                parseTrendsSkeleton(network.get("/landing/skeleton/$skeletonId", token))
+            }.getOrNull() ?: return@coroutineScope emptyList()
+            blocks.map { block ->
+                async {
+                    val items = block.sourceUri?.let { uri ->
+                        runCatching { parseTrendsItems(network.get(uri, token)) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    TrendsMixBlock(id = block.id, title = block.title, items = items)
+                }
+            }.awaitAll()
+        }
+
+    private suspend fun loadTrendsMixTagBlock(token: String, tagId: String): TrendsMixBlock? {
+        val body = network.get("/landing-blocks/metatags/$tagId/playlists", token)
+        return TrendsMixBlock(
+            id = "tag_$tagId",
+            title = "Популярные плейлисты",
+            items = parseTrendsItems(body)
+        )
+    }
+
+    private suspend fun loadTrendsPromoBlock(token: String, promoId: String): TrendsMixBlock? {
+        val body = network.get("/feed/promotions/$promoId", token)
+        return parseTrendsPromo(body)
+    }
+
+    private fun appendFullList(uri: String): String {
+        val separator = if (uri.contains('?')) '&' else '?'
+        return "$uri${separator}fullList=true"
     }
 
     private suspend fun resolveTracks(token: String, items: JSONArray): List<Track> {

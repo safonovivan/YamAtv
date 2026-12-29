@@ -49,6 +49,7 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
 internal const val TRENDS_RETRY_KEY = "trends:retry"
+internal const val TRENDS_TOP_KEY = "trends:top"
 /** Сколько карточек ленты показывается в полосе (остальное — на экране «Все»). */
 internal const val TRENDS_ROW_LIMIT = 5
 
@@ -68,22 +69,23 @@ fun TrendsScreen(
     onOpenItem: (blockId: String, item: TrendsItem, originKey: String) -> Unit
 ) {
     val slot = "content:${AppSection.TRENDS.id}"
+    val topKey = TRENDS_TOP_KEY
     val listState = rememberLazyListState()
     val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
-    val bringSpec = remember(marginPx, listState, coordinator) {
+    val bringSpec = remember(marginPx, listState, coordinator, topKey) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
-            topKeys = emptySet(),
+            topKeys = setOf(topKey),
             coordinator = coordinator,
             listState = listState
         )
     }
 
-    // После загрузки переводим фокус на первую карточку «Трендов», если фокус в сайдбаре.
+    // После загрузки переводим фокус на первую карточку «Трендов», если фокус в сайдбаре или на шапке.
     LaunchedEffect(loading, blocks) {
         if (loading) return@LaunchedEffect
         val current = coordinator.currentKey
-        if (current == null || current.startsWith("sidebar:")) {
+        if (current == null || current.startsWith("sidebar:") || current == topKey) {
             val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: return@LaunchedEffect
             coordinator.request("trends:row:${firstBlock.id}:${firstBlock.items.first().id}")
         }
@@ -97,7 +99,17 @@ fun TrendsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "top") {
-                Column(Modifier.padding(horizontal = RowPadding)) {
+                Column(
+                    Modifier
+                        .padding(horizontal = RowPadding)
+                        .focusTarget(
+                            key = topKey,
+                            slot = slot,
+                            coordinator = coordinator,
+                            exitsLeft = true
+                        )
+                        .focusable()
+                ) {
                     Text(
                         text = AppSection.TRENDS.label,
                         color = Yam.TextPrimary,
@@ -264,7 +276,7 @@ fun TrendsAllScreen(
 }
 
 @Composable
-private fun TrendsRetryCard(
+internal fun TrendsRetryCard(
     coordinator: FocusCoordinator,
     slot: String,
     key: String,

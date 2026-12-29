@@ -75,6 +75,7 @@ import com.safonov.yamatv14.ui.screens.HomeScreen
 import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
 import com.safonov.yamatv14.ui.screens.TrendsAllScreen
+import com.safonov.yamatv14.ui.screens.TrendsMixScreen
 import com.safonov.yamatv14.ui.screens.TrendsScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
@@ -329,6 +330,7 @@ private fun AuthorizedRoot(
     var playerOrigin by rememberSaveable { mutableStateOf<String?>(null) }
     var detailKey by remember { mutableStateOf<String?>(null) }
     var detailOrigin by remember { mutableStateOf<String?>(null) }
+    var trendsMixOrigin by remember { mutableStateOf<String?>(null) }
     var waveLoading by remember { mutableStateOf(false) }
     var waveLoadingMore by remember { mutableStateOf(false) }
     var waveRefreshInFlight by remember { mutableStateOf(false) }
@@ -364,6 +366,7 @@ private fun AuthorizedRoot(
     }
     val allRow: DemoRowData? = allRowId?.let { id -> homeRows.firstOrNull { it.id == id } }
     val trendsAll = trendsState.all
+    val trendsMix = trendsState.mix
     val detailTarget = detailState.target
     val activeDetailKey = detailKey?.takeIf { it == detailTarget?.key }
     val detailOpen = activeDetailKey != null
@@ -372,12 +375,14 @@ private fun AuthorizedRoot(
     }
     val contentId = when {
         activeDetailKey != null -> "detail:$activeDetailKey"
+        trendsMix != null -> "trendsmix:${trendsMix.key}"
         trendsAll != null -> "trendsall:${trendsAll.blockId}"
         allRow != null -> "all:${allRow.id}"
         else -> contentSection.id
     }
     val contentFirstKey = when {
         activeDetailKey != null -> detailFirstKey ?: detailTopKey(activeDetailKey)
+        trendsMix != null -> "trendsmix:${trendsMix.key}:top"
         trendsAll != null -> "trendsall:${trendsAll.blockId}:top"
         allRow != null -> "all:${allRow.id}:${allRow.items.first().id}"
         else -> contentSection.firstFocusKey
@@ -713,8 +718,22 @@ private fun AuthorizedRoot(
                         ?: listOf(track)
                     openTrack(track, tracks, originKey, QueueKind.HITS, "Тренды")
                 }
+                TrendsItemKind.MIX -> {
+                    if (item.deeplink.isBlank()) return
+                    trendsMixOrigin = originKey
+                    trendsViewModel.openMix(item)
+                    val key = "trendsmix:${item.id}:top"
+                    coordinator.request(key, fallback = key)
+                }
                 else -> Unit
             }
+        }
+
+        fun closeTrendsMix() {
+            val origin = trendsMixOrigin
+            trendsMixOrigin = null
+            trendsViewModel.closeMix()
+            if (origin != null) coordinator.request(origin, fallback = origin)
         }
 
         /** «Все» ленты «Трендов»: полный список по `/landing/block/{blockId}/entities`. */
@@ -733,6 +752,8 @@ private fun AuthorizedRoot(
 
         fun openSection(target: AppSection, originKey: String) {
             if (trendsState.all != null) trendsViewModel.closeAll()
+            if (trendsState.mix != null) trendsViewModel.closeMix()
+            trendsMixOrigin = null
             if (target == AppSection.PLAYER) {
                 openPlayer(originKey)
                 return
@@ -791,6 +812,8 @@ private fun AuthorizedRoot(
             detailKey = null
             detailOrigin = null
             detailViewModel.close()
+            if (trendsState.mix != null) trendsViewModel.closeMix()
+            trendsMixOrigin = null
             section = AppSection.HOME
             val homeSlot = "content:${AppSection.HOME.id}"
             val homeFallback = coordinator.recall(homeSlot) ?: AppSection.HOME.firstFocusKey
@@ -864,6 +887,7 @@ private fun AuthorizedRoot(
                 waveSettingsOpen -> closeWaveSettings()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
+                trendsMix != null -> closeTrendsMix()
                 trendsAll != null -> closeTrendsAll()
                 nestedPage != null || allRowId != null || section != AppSection.HOME -> goHomeByBack()
                 current != null && current.startsWith("sidebar:") -> activity?.finish()
@@ -948,6 +972,18 @@ private fun AuthorizedRoot(
                                         else -> "Плейлист «$title»"
                                     }
                                     openTrack(track, detailState.tracks, originKey, kind, source)
+                                }
+                            )
+                            trendsMix != null -> TrendsMixScreen(
+                                mixKey = trendsMix.key,
+                                title = trendsMix.title,
+                                blocks = trendsMix.blocks,
+                                loading = trendsMix.loading,
+                                error = trendsMix.error,
+                                coordinator = coordinator,
+                                onRetry = { trendsViewModel.retryMix() },
+                                onItemClick = { blockId, item, key ->
+                                    openTrendsItem(blockId, item, key)
                                 }
                             )
                             trendsAll != null -> TrendsAllScreen(

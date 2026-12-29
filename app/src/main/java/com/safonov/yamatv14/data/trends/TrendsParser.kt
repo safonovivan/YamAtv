@@ -26,12 +26,64 @@ data class TrendsItem(
     val ownerUid: Long = 0L,
     val playlistKind: Int = 0,
     val albumId: String = "",
-    val track: Track? = null
+    val track: Track? = null,
+    /** `action.deeplink` карточки-подборки (MIX): `yandexmusic://metatags/...`, `tag/...`, `post/...`. */
+    val deeplink: String = ""
 )
+
+/** Блок экрана подборки (микса): полоса карточек с заголовком. */
+data class TrendsMixBlock(
+    val id: String,
+    val title: String,
+    val items: List<TrendsItem> = emptyList()
+)
+
+/** Куда ведёт карточка-подборка (`action.deeplink`). */
+sealed class TrendsMixLink {
+    /** Скелетон `/landing/skeleton/{id}`; [fallbackTag] — блок метатега, если скелетона нет. */
+    data class Skeleton(val id: String, val fallbackTag: String? = null) : TrendsMixLink()
+
+    /** Тег: сначала скелетон `tag_{id}`, иначе `/landing-blocks/metatags/{id}/playlists`. */
+    data class Tag(val id: String) : TrendsMixLink()
+
+    /** Редакционный пост: `GET /feed/promotions/{id}`. */
+    data class Promo(val id: String) : TrendsMixLink()
+
+    object Unsupported : TrendsMixLink()
+}
 
 internal const val TRENDS_SKELETON_PATH = "/landing/skeleton/mobile_popular"
 internal const val TRENDS_EXCLUDED_TYPE = "CONCERTS_TOP"
 internal const val TRENDS_EXCLUDED_ID = "ALL_albums_with_videoshots"
+internal const val TRENDS_TYPE_MIXES = "MIXES"
+internal const val TRENDS_TYPE_SKELETON_MIX_METATAG_PREFIX = "music_"
+
+/**
+ * Разбор `action.deeplink` карточки-подборки:
+ * `yandexmusic://metatags/moods` → скелетон `music_moods`,
+ * `yandexmusic://tag/spring` → тег `spring`, `yandexmusic://post/{id}` → промо-пост.
+ */
+internal fun parseTrendsMixLink(deeplink: String): TrendsMixLink {
+    val raw = deeplink.trim()
+    if (raw.isEmpty()) return TrendsMixLink.Unsupported
+    var path = if (raw.contains("://")) raw.substringAfter("://") else raw
+    path = path.trim('/')
+    // Веб-ссылка с хостом (`music.yandex.ru/tag/spring`) — отбрасываем домен.
+    if (path.substringBefore('/').contains('.')) {
+        path = path.substringAfter('/', "")
+    }
+    val parts = path.split('/').filter { it.isNotBlank() }
+    if (parts.isEmpty()) return TrendsMixLink.Unsupported
+    return when (parts[0]) {
+        "metatags" -> parts.getOrNull(1)?.let { name ->
+            TrendsMixLink.Skeleton("$TRENDS_TYPE_SKELETON_MIX_METATAG_PREFIX$name", fallbackTag = name)
+        } ?: TrendsMixLink.Unsupported
+        "tag" -> parts.getOrNull(1)?.let { TrendsMixLink.Tag(it) } ?: TrendsMixLink.Unsupported
+        "post" -> parts.getOrNull(1)?.let { TrendsMixLink.Promo(it) } ?: TrendsMixLink.Unsupported
+        "landing" -> parts.getOrNull(1)?.let { TrendsMixLink.Skeleton(it) } ?: TrendsMixLink.Unsupported
+        else -> TrendsMixLink.Unsupported
+    }
+}
 
 /** Исключённые ленты «Трендов»: «Топ концертов» и «Альбомы с видеошотами». */
 internal fun isExcludedTrendsBlock(block: TrendsBlock): Boolean =
@@ -70,11 +122,37 @@ private fun collectTrendBlocks(block: JSONObject, out: MutableList<TrendsBlock>)
     )
 }
 
-/** Разбор содержимого ленты: `{items:[{type,data}]}` → карточки. */
+/** Разбор содержимого ленты: `{items:[{type,data}]}` или `{result:{items:[...]}}` → карточки. */
 internal fun parseTrendsItems(body: String): List<TrendsItem> {
     val root = JSONObject(body)
-    val items = root.optJSONArray("items") ?: return emptyList()
+    val items = root.optJSONArray("items")
+        ?: root.optJSONObject("result")?.optJSONArray("items")
+        ?: return emptyList()
     return items.objects().mapNotNull(::parseTrendsItem)
+}
+
+/** Разбор редакционного поста (`GET /feed/promotions/{id}`): альбомы/плейлисты/исполнители. */
+internal fun parseTrendsPromo(body: String): TrendsMixBlock? {
+    val result = JSONObject(body).optJSONObject("result") ?: return null
+    val promoId = result.optString("promoId").trim()
+    val heading = result.optString("heading").trim()
+    val title = heading.ifEmpty { result.optString("title").trim() }
+    val items = mutableListOf<TrendsItem>()
+    // У авторизованного запроса элементы массива бывают обёрнуты: {"album": {...}}, {"playlist": {...}}.
+    result.optJSONArray("albums")?.objects()?.forEach { raw ->
+        parseAlbumObject(raw.optJSONObject("album") ?: raw)?.let { items += it }
+    }
+    result.optJSONArray("playlists")?.objects()?.forEach { playlist ->
+        parsePlaylistObject(playlist.optJSONObject("playlist") ?: playlist)?.let { items += it }
+    }
+    result.optJSONArray("artists")?.objects()?.forEach { artist ->
+        parseArtistObject(artist.optJSONObject("artist") ?: artist)?.let { items += it }
+    }
+    return TrendsMixBlock(
+        id = "promo_${promoId.ifBlank { title }}",
+        title = title.ifEmpty { "Подборка" },
+        items = items
+    )
 }
 
 private fun parseTrendsItem(obj: JSONObject): TrendsItem? {
@@ -92,18 +170,25 @@ private fun parseTrendsItem(obj: JSONObject): TrendsItem? {
 
 private fun parsePlaylistCard(data: JSONObject): TrendsItem? {
     val playlist = data.optJSONObject("playlist") ?: return null
+    return parsePlaylistObject(playlist, extraTrackCount = data.optInt("trackCount", 0))
+}
+
+private fun parsePlaylistObject(playlist: JSONObject, extraTrackCount: Int = 0): TrendsItem? {
     val title = playlist.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
-    val uid = playlist.optLong("uid", 0L)
+    val uid = playlist.optLong("uid", 0L).takeIf { it > 0L }
+        ?: playlist.optJSONObject("owner")?.optLong("uid", 0L)
+        ?: 0L
     val kind = playlist.optInt("kind", 0)
     if (uid <= 0L || kind <= 0) return null
     val cover = playlist.optJSONObject("cover")?.optString("uri")
         ?.takeIf { it.isNotBlank() }
         ?: playlist.optString("coverUri").takeIf { it.isNotBlank() }
+    val count = playlist.optInt("trackCount", 0).takeIf { it > 0 } ?: extraTrackCount
     return TrendsItem(
         id = "playlist:$uid:$kind",
         kind = TrendsItemKind.PLAYLIST,
         title = title,
-        subtitle = tracksCountLabel(playlist.optInt("trackCount", 0)),
+        subtitle = tracksCountLabel(count),
         coverUri = coverUrl(cover),
         ownerUid = uid,
         playlistKind = kind
@@ -112,6 +197,10 @@ private fun parsePlaylistCard(data: JSONObject): TrendsItem? {
 
 private fun parseArtistCard(data: JSONObject): TrendsItem? {
     val artist = data.optJSONObject("artist") ?: return null
+    return parseArtistObject(artist)
+}
+
+private fun parseArtistObject(artist: JSONObject): TrendsItem? {
     val id = artist.optString("id").takeIf { it.isNotBlank() } ?: return null
     val name = artist.optString("name").trim().takeIf { it.isNotEmpty() } ?: return null
     val cover = artist.optJSONObject("cover")?.optString("uri")
@@ -128,17 +217,26 @@ private fun parseMixCard(data: JSONObject): TrendsItem? {
     val id = data.optString("id").takeIf { it.isNotBlank() } ?: return null
     val title = data.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
     val cover = data.optJSONArray("covers")?.optString(0)?.takeIf { it.isNotBlank() }
+    val action = data.optJSONObject("action")
+    val deeplink = action?.optString("deeplink")?.takeIf { it.isNotBlank() }
+        ?: action?.optString("weblink")?.takeIf { it.isNotBlank() }
+        ?: ""
     return TrendsItem(
         id = "mix:$id",
         kind = TrendsItemKind.MIX,
         title = title,
         subtitle = "Подборка",
-        coverUri = coverUrl(cover)
+        coverUri = coverUrl(cover),
+        deeplink = deeplink
     )
 }
 
 private fun parseAlbumCard(data: JSONObject): TrendsItem? {
     val album = data.optJSONObject("album") ?: return null
+    return parseAlbumObject(album)
+}
+
+private fun parseAlbumObject(album: JSONObject): TrendsItem? {
     val id = album.optString("id").takeIf { it.isNotBlank() } ?: return null
     val title = album.optString("title").trim().takeIf { it.isNotEmpty() } ?: return null
     val artist = album.optJSONArray("artists")?.objects()
