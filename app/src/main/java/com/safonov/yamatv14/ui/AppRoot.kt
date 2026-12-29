@@ -331,6 +331,9 @@ private fun AuthorizedRoot(
     var rotorThemes by remember { mutableStateOf<List<RotorTheme>>(emptyList()) }
     var dismissedUpdateVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var updateFlowRelease by remember { mutableStateOf<UpdateRelease?>(null) }
+    // Замечание к 1.0.1: после долгого OK на «Главная» фокус уходит в контент, а отпускание OK
+    // доходило до новой карточки как нажатие. Пока флаг взведён, хвост клавиши OK гасится.
+    var swallowOkAfterHomeLongPress by remember { mutableStateOf(false) }
     val currentTrack = playerState.currentTrack
     val queueIsWave = playerState.kind == QueueKind.WAVE || playerState.kind == QueueKind.ROTOR
     val repository = container.repository
@@ -804,7 +807,12 @@ private fun AuthorizedRoot(
                 .fillMaxSize()
                 .background(Yam.Background)
                 .onPreviewKeyEvent { event ->
-                    if (waveSettingsOpen || showAutoDialog) {
+                    val handled = swallowOkAfterHomeLongPress &&
+                        (event.key == Key.DirectionCenter || event.key == Key.Enter)
+                    if (handled) {
+                        if (event.type == KeyEventType.KeyUp) swallowOkAfterHomeLongPress = false
+                        true
+                    } else if (waveSettingsOpen || showAutoDialog) {
                         false
                     } else {
                         handleDpad(
@@ -827,6 +835,7 @@ private fun AuthorizedRoot(
                     coordinator = coordinator,
                     onSelect = { target -> openSection(target, "sidebar:${target.id}") },
                     onHomeLongClick = {
+                        swallowOkAfterHomeLongPress = true
                         openSection(AppSection.HOME, "sidebar:home")
                         homeViewModel.refreshHome(account?.uid ?: 0L)
                     }
