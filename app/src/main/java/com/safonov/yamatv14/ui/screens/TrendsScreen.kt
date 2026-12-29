@@ -28,6 +28,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +55,10 @@ internal const val TRENDS_TOP_KEY = "trends:top"
 /** Сколько карточек ленты показывается в полосе (остальное — на экране «Все»). */
 internal const val TRENDS_ROW_LIMIT = 5
 
+/** Up с карточки не уходит на невидимый якорь шапки экрана «Трендов». */
+internal fun Modifier.focusUpBlocked(): Modifier =
+    focusProperties { up = FocusRequester.Cancel }
+
 /**
  * «Тренды»: серверные ленты скелетона mobile_popular (кроме «Топ концертов» и
  * «Альбомов с видеошотами»). Ленты приходят с сервера при каждом открытии экрана.
@@ -72,10 +78,27 @@ fun TrendsScreen(
     val topKey = TRENDS_TOP_KEY
     val listState = rememberLazyListState()
     val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
-    val bringSpec = remember(marginPx, listState, coordinator, topKey) {
+    // Верхняя полоса (и «Повторить» при ошибке) — в topKeys: при фокусе на ней список
+    // докручивается до самого верха с заголовком (как верхний блок Главной). Сам заголовок —
+    // только якорь на время загрузки, Up с первой полосы на него не ведёт (focusUpBlocked).
+    val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: blocks.firstOrNull()
+    val showRetry = !loading && blocks.isEmpty() && error != null
+    val topKeys = remember(blocks, showRetry, topKey) {
+        buildSet {
+            add(topKey)
+            if (showRetry) add(TRENDS_RETRY_KEY)
+            if (firstBlock != null) {
+                add("trends:row:${firstBlock.id}:all")
+                firstBlock.items.take(TRENDS_ROW_LIMIT).forEach {
+                    add("trends:row:${firstBlock.id}:${it.id}")
+                }
+            }
+        }
+    }
+    val bringSpec = remember(marginPx, listState, coordinator, topKeys) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
-            topKeys = setOf(topKey),
+            topKeys = topKeys,
             coordinator = coordinator,
             listState = listState
         )
@@ -86,8 +109,8 @@ fun TrendsScreen(
         if (loading) return@LaunchedEffect
         val current = coordinator.currentKey
         if (current == null || current.startsWith("sidebar:") || current == topKey) {
-            val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: return@LaunchedEffect
-            coordinator.request("trends:row:${firstBlock.id}:${firstBlock.items.first().id}")
+            val target = firstBlock ?: return@LaunchedEffect
+            coordinator.request("trends:row:${target.id}:${target.items.first().id}")
         }
     }
 
@@ -108,6 +131,7 @@ fun TrendsScreen(
                             coordinator = coordinator,
                             exitsLeft = true
                         )
+                        .focusUpBlocked()
                         .focusable()
                 ) {
                     Text(
@@ -131,7 +155,7 @@ fun TrendsScreen(
                     }
                 }
             }
-            if (!loading && blocks.isEmpty() && error != null) {
+            if (showRetry) {
                 item(key = "retry") {
                     TrendsRetryCard(
                         coordinator = coordinator,
@@ -149,6 +173,7 @@ fun TrendsScreen(
                     rowKey = "trends:row:${block.id}",
                     slot = slot,
                     coordinator = coordinator,
+                    blockUp = block.id == firstBlock?.id,
                     onSeeAll = { onOpenAll(block.id) },
                     onItemClick = { demoItem ->
                         val trendsItem = block.items.firstOrNull { it.id == demoItem.id }
@@ -181,10 +206,19 @@ fun TrendsAllScreen(
     val retryKey = "trendsall:$blockId:retry"
     val listState = rememberLazyListState()
     val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
-    val bringSpec = remember(marginPx, listState, coordinator, topKey) {
+    val showRetry = !loading && error != null
+    val firstItemKey = items.firstOrNull()?.let { "trendsall:$blockId:${it.id}" }
+    val topKeys = remember(showRetry, firstItemKey, topKey) {
+        buildSet {
+            add(topKey)
+            if (showRetry) add(retryKey)
+            if (firstItemKey != null) add(firstItemKey)
+        }
+    }
+    val bringSpec = remember(marginPx, listState, coordinator, topKeys) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
-            topKeys = setOf(topKey),
+            topKeys = topKeys,
             coordinator = coordinator,
             listState = listState
         )
@@ -216,6 +250,7 @@ fun TrendsAllScreen(
                             coordinator = coordinator,
                             exitsLeft = true
                         )
+                        .focusUpBlocked()
                         .focusable()
                 ) {
                     Text(
@@ -244,7 +279,7 @@ fun TrendsAllScreen(
                     }
                 }
             }
-            if (!loading && error != null) {
+            if (showRetry) {
                 item(key = "retry") {
                     TrendsRetryCard(
                         coordinator = coordinator,
@@ -254,7 +289,7 @@ fun TrendsAllScreen(
                     )
                 }
             }
-            itemsIndexed(items, key = { _, item -> item.id }) { _, item ->
+            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                 val key = "trendsall:$blockId:${item.id}"
                 TrackListItem(
                     title = item.title,
@@ -268,6 +303,15 @@ fun TrendsAllScreen(
                             slot = slot,
                             coordinator = coordinator,
                             exitsLeft = true
+                        )
+                        .then(
+                            // Up с первой строки не должен уводить на невидимый якорь шапки
+                            // (если над строками нет видимой карточки «Повторить»).
+                            if (index == 0 && !showRetry) {
+                                Modifier.focusUpBlocked()
+                            } else {
+                                Modifier
+                            }
                         )
                 )
             }
@@ -294,7 +338,8 @@ internal fun TrendsRetryCard(
                 slot = slot,
                 coordinator = coordinator,
                 exitsLeft = true
-            ),
+            )
+            .focusUpBlocked(),
         shape = CardDefaults.shape(shape),
         colors = CardDefaults.colors(
             containerColor = Yam.Surface,

@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,10 +58,26 @@ fun TrendsMixScreen(
     val retryKey = "trendsmix:$mixKey:retry"
     val listState = rememberLazyListState()
     val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
-    val bringSpec = remember(marginPx, listState, coordinator, topKey) {
+    // Верхняя полоса (и «Повторить» при ошибке) — в topKeys, как верхний блок Главной;
+    // Up с первой полосы на невидимый якорь шапки не ведёт (focusUpBlocked).
+    val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: blocks.firstOrNull()
+    val showRetry = !loading && error != null
+    val topKeys = remember(blocks, showRetry, topKey) {
+        buildSet {
+            add(topKey)
+            if (showRetry) add(retryKey)
+            if (firstBlock != null) {
+                add("trendsmix:$mixKey:${firstBlock.id}:all")
+                firstBlock.items.take(TRENDS_ROW_LIMIT).forEach {
+                    add("trendsmix:$mixKey:${firstBlock.id}:${it.id}")
+                }
+            }
+        }
+    }
+    val bringSpec = remember(marginPx, listState, coordinator, topKeys) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
-            topKeys = setOf(topKey),
+            topKeys = topKeys,
             coordinator = coordinator,
             listState = listState
         )
@@ -71,8 +87,8 @@ fun TrendsMixScreen(
     LaunchedEffect(loading, blocks) {
         if (loading) return@LaunchedEffect
         if (coordinator.currentKey == topKey) {
-            val firstBlock = blocks.firstOrNull { it.items.isNotEmpty() } ?: return@LaunchedEffect
-            coordinator.request("trendsmix:$mixKey:${firstBlock.id}:${firstBlock.items.first().id}")
+            val target = firstBlock ?: return@LaunchedEffect
+            coordinator.request("trendsmix:$mixKey:${target.id}:${target.items.first().id}")
         }
     }
 
@@ -93,6 +109,7 @@ fun TrendsMixScreen(
                             coordinator = coordinator,
                             exitsLeft = true
                         )
+                        .focusUpBlocked()
                         .focusable()
                 ) {
                     Text(
@@ -121,7 +138,7 @@ fun TrendsMixScreen(
                     }
                 }
             }
-            if (!loading && error != null) {
+            if (showRetry) {
                 item(key = "retry") {
                     TrendsRetryCard(
                         coordinator = coordinator,
@@ -131,7 +148,7 @@ fun TrendsMixScreen(
                     )
                 }
             }
-            items(blocks, key = { it.id }) { block ->
+            itemsIndexed(blocks, key = { _, block -> block.id }) { _, block ->
                 DemoRow(
                     title = block.title,
                     items = block.items.take(TRENDS_ROW_LIMIT)
@@ -139,6 +156,9 @@ fun TrendsMixScreen(
                     rowKey = "trendsmix:$mixKey:${block.id}",
                     slot = slot,
                     coordinator = coordinator,
+                    // Если над полосами показана видимая карточка «Повторить», Up с полосы должен
+                    // вести на неё, а не гаситься.
+                    blockUp = block.id == firstBlock?.id && !showRetry,
                     onSeeAll = { onSeeAll(block.id) },
                     onItemClick = { demoItem ->
                         val trendsItem = block.items.firstOrNull { it.id == demoItem.id }

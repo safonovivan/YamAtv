@@ -16,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,7 @@ fun DemoRow(
     slot: String,
     coordinator: FocusCoordinator,
     modifier: Modifier = Modifier,
+    blockUp: Boolean = false,
     onSeeAll: (() -> Unit)? = null,
     onItemClick: (DemoItem) -> Unit = {}
 ) {
@@ -61,6 +64,12 @@ fun DemoRow(
     val anchorDp = RowPadding + (DemoCardWidth + ROW_SPACING) * ANCHOR_COLUMN_INDEX
     val anchorPx = with(density) { anchorDp.toPx() }
     val rowSpec = remember(marginPx, anchorPx) { RowAnchorBringIntoViewSpec(marginPx, anchorPx) }
+    // Первая полоса «Трендов»: Up с её карточек не должен уводить фокус на невидимый якорь шапки.
+    val upGuard = if (blockUp) {
+        Modifier.focusProperties { up = FocusRequester.Cancel }
+    } else {
+        Modifier
+    }
 
     Column(modifier.fillMaxWidth()) {
         Text(
@@ -80,12 +89,14 @@ fun DemoRow(
                     item(key = "see-all") {
                         SeeAllCard(
                             onClick = onSeeAll,
-                            modifier = Modifier.focusTarget(
-                                key = "$rowKey:all",
-                                slot = slot,
-                                coordinator = coordinator,
-                                exitsLeft = true
-                            )
+                            modifier = Modifier
+                                .focusTarget(
+                                    key = "$rowKey:all",
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    exitsLeft = true
+                                )
+                                .then(upGuard)
                         )
                     }
                 }
@@ -95,12 +106,14 @@ fun DemoRow(
                         subtitle = item.subtitle,
                         coverUri = item.coverUri,
                         onClick = { onItemClick(item) },
-                        modifier = Modifier.focusTarget(
-                            key = "$rowKey:${item.id}",
-                            slot = slot,
-                            coordinator = coordinator,
-                            exitsLeft = onSeeAll == null && index == 0
-                        )
+                        modifier = Modifier
+                            .focusTarget(
+                                key = "$rowKey:${item.id}",
+                                slot = slot,
+                                coordinator = coordinator,
+                                exitsLeft = onSeeAll == null && index == 0
+                            )
+                            .then(upGuard)
                     )
                 }
             }
