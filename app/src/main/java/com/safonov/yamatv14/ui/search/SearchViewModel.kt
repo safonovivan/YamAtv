@@ -31,6 +31,22 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
     private var searchJob: Job? = null
+    private var observedUid: Long? = null
+
+    init {
+        // P10-07: история поиска у каждого аккаунта своя; при смене аккаунта сбрасываем экран.
+        viewModelScope.launch {
+            container.authStore.state.collect { auth ->
+                val uid = auth.activeUid ?: 0L
+                historyStore.setAccount(uid)
+                if (observedUid != uid) {
+                    observedUid = uid
+                    searchJob?.cancel()
+                    _state.value = SearchUiState()
+                }
+            }
+        }
+    }
 
     /** Живой поиск при вводе: задержка 350 мс, от 2 символов; историю не пишет. */
     fun onQueryChange(value: String) {

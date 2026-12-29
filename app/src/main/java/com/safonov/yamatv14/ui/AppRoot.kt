@@ -84,74 +84,154 @@ private const val WAVE_PRELOAD_THRESHOLD = 2
 fun AppRoot() {
     val context = LocalContext.current
     val container = (context.applicationContext as YamAtvApp).container
+    val scope = rememberCoroutineScope()
+    val authState by container.authStore.state.collectAsStateWithLifecycle()
     val startup = remember {
         val token = container.authStore.getToken()
-        val savedAccount = container.authStore.getAccount()
         val notice = container.authStore.takeNotice()
-        Triple(token, savedAccount, notice)
+        Pair(token, notice)
     }
     var authorized by remember { mutableStateOf(startup.first != null) }
-    var account by remember { mutableStateOf(if (startup.first != null) startup.second else null) }
     var accountError by remember { mutableStateOf<String?>(null) }
-    var authNotice by remember { mutableStateOf(startup.third) }
+    var authNotice by remember { mutableStateOf(startup.second) }
+    var addAccountOpen by remember { mutableStateOf(false) }
 
+    // P10-07: после входа (или истечения токена) получаем профиль активного аккаунта и аватар.
     LaunchedEffect(authorized) {
-        if (authorized) {
-            val token = container.authStore.getToken()
-            if (token == null) {
-                authorized = false
-                return@LaunchedEffect
-            }
-            runCatching { container.api.accountStatus(token) }
-                .onSuccess {
-                    account = it
-                    accountError = null
-                    container.authStore.saveAccount(it)
+        if (!authorized) return@LaunchedEffect
+        val pending = container.authStore.getPendingToken()
+        val token = pending ?: container.authStore.getToken()
+        if (token == null) {
+            authorized = false
+            return@LaunchedEffect
+        }
+        val fallbackAvatar = container.authStore.getAccount()?.avatarUrl
+        runCatching { container.api.accountProfile(token, fallbackAvatar) }
+            .onSuccess { profile ->
+                accountError = null
+                if (pending != null) {
+                    if (!container.authStore.completeLogin(token, profile)) {
+                        container.authStore.clearPendingToken()
+                        accountError = "Можно добавить не больше 3 аккаунтов."
+                    }
+                } else {
+                    container.authStore.updateActiveAccount(profile)
                 }
-                .onFailure { error ->
-                    if (error is UnauthorizedException) {
-                        container.player.stopAndClear()
-                        container.authStore.clear()
+            }
+            .onFailure { error ->
+                if (error is UnauthorizedException) {
+                    container.player.stopAndClear()
+                    if (pending != null) {
+                        container.authStore.clearPendingToken()
+                    } else {
+                        container.authStore.getActiveUid()?.let { uid ->
+                            container.authStore.removeAccount(uid)
+                        }
+                    }
+                    if (container.authStore.getToken() == null) {
                         container.focus.reset()
-                        account = null
                         accountError = null
                         authNotice = "Сессия истекла. Войдите снова."
                         authorized = false
                     } else {
-                        accountError = error.message?.takeIf { it.isNotBlank() }
-                            ?: "Не удалось выполнить запрос. Проверьте подключение."
+                        accountError = "Сессия аккаунта истекла. Открыт другой аккаунт."
                     }
+                } else {
+                    accountError = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось выполнить запрос. Проверьте подключение."
+                }
+            }
+    }
+
+    fun finishAddAccount() {
+        addAccountOpen = false
+        scope.launch {
+            val token = container.authStore.getPendingToken()
+            if (token == null) {
+                accountError = "Не удалось получить токен. Попробуйте снова."
+                container.focus.request("settings:account:add", fallback = "settings:logout")
+                return@launch
+            }
+            runCatching { container.api.accountProfile(token) }
+                .onSuccess { profile ->
+                    if (container.authStore.completeLogin(token, profile)) {
+                        accountError = null
+                        container.player.stopAndClear()
+                        container.focus.request("settings:account:${profile.uid}", fallback = "settings:logout")
+                    } else {
+                        container.authStore.clearPendingToken()
+                        accountError = "Можно добавить не больше 3 аккаунтов."
+                        container.focus.request("settings:account:add", fallback = "settings:logout")
+                    }
+                }
+                .onFailure { error ->
+                    container.authStore.clearPendingToken()
+                    accountError = if (error is UnauthorizedException) {
+                        "Не удалось войти. Попробуйте снова."
+                    } else {
+                        error.message?.takeIf { it.isNotBlank() } ?: "Не удалось войти в аккаунт."
+                    }
+                    container.focus.request("settings:account:add", fallback = "settings:logout")
                 }
         }
     }
 
+    val account = authState.activeAccount
     if (!authorized) {
         AuthScreen(
             storageError = container.authStore.initError,
             notice = authNotice,
-            onToken = { token -> container.authStore.saveToken(token) },
+            onToken = { token -> container.authStore.storePendingToken(token) },
             onAuthorized = {
                 authNotice = null
-                account = container.authStore.getAccount()
                 accountError = null
                 authorized = true
             }
         )
     } else {
-        AuthorizedRoot(
-            container = container,
-            account = account,
-            accountError = accountError,
-            onLogout = {
-                container.player.stopAndClear()
-                container.authStore.clear()
-                container.focus.reset()
-                account = null
-                accountError = null
-                authNotice = null
-                authorized = false
+        Box(Modifier.fillMaxSize()) {
+            AuthorizedRoot(
+                container = container,
+                account = account,
+                accounts = authState.accounts,
+                accountError = accountError,
+                onSelectAccount = { uid ->
+                    if (uid != container.authStore.getActiveUid() &&
+                        container.authStore.setActiveAccount(uid)
+                    ) {
+                        container.player.stopAndClear()
+                        accountError = null
+                    }
+                },
+                onAddAccount = { addAccountOpen = true },
+                onLogout = {
+                    val uid = container.authStore.getActiveUid()
+                    if (uid != null) {
+                        container.player.stopAndClear()
+                        container.authStore.removeAccount(uid)
+                        accountError = null
+                        if (container.authStore.getAccounts().isEmpty()) {
+                            container.focus.reset()
+                            authNotice = null
+                            authorized = false
+                        }
+                    }
+                }
+            )
+            if (addAccountOpen) {
+                AuthScreen(
+                    storageError = container.authStore.initError,
+                    notice = null,
+                    onToken = { token -> container.authStore.storePendingToken(token) },
+                    onAuthorized = { finishAddAccount() },
+                    onCancel = {
+                        addAccountOpen = false
+                        container.authStore.clearPendingToken()
+                        container.focus.request("settings:account:add", fallback = "settings:logout")
+                    }
+                )
             }
-        )
+        }
     }
 }
 
@@ -159,14 +239,17 @@ fun AppRoot() {
 private fun AuthorizedRoot(
     container: AppContainer,
     account: AuthAccount?,
+    accounts: List<AuthAccount>,
     accountError: String?,
+    onSelectAccount: (Long) -> Unit,
+    onAddAccount: () -> Unit,
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     RequestNotificationsPermissionOnce()
     val coordinator = container.focus
-    val token = remember { container.authStore.getToken().orEmpty() }
+    val token = container.authStore.getToken().orEmpty()
     val homeViewModel: HomeViewModel = viewModel(key = "home-$token")
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val tuningError by homeViewModel.tuningError.collectAsStateWithLifecycle()
@@ -197,7 +280,7 @@ private fun AuthorizedRoot(
         player.connect()
     }
 
-    LaunchedEffect(account?.uid) {
+    LaunchedEffect(account?.uid, token) {
         val uid = account?.uid ?: 0L
         if (uid > 0) homeViewModel.load(uid)
     }
@@ -756,7 +839,10 @@ private fun AuthorizedRoot(
                                 section = contentSection,
                                 coordinator = coordinator,
                                 account = account,
+                                accounts = accounts,
                                 accountError = accountError,
+                                onSelectAccount = onSelectAccount,
+                                onAddAccount = onAddAccount,
                                 onLogout = onLogout,
                                 onOpenSearchTrack = { track, queue, originKey ->
                                     openTrack(track, queue, originKey, QueueKind.SEARCH, "Поиск")

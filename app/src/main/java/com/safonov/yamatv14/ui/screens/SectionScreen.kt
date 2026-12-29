@@ -42,6 +42,9 @@ fun SectionScreen(
     account: AuthAccount?,
     accountError: String?,
     onLogout: () -> Unit,
+    accounts: List<AuthAccount> = listOfNotNull(account),
+    onSelectAccount: (Long) -> Unit = {},
+    onAddAccount: () -> Unit = {},
     onOpenSearchTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
     onOpenHistoryTrack: (Track, List<Track>, String) -> Unit = { _, _, _ -> },
     onOpenGenreFlow: (List<Track>, String, String) -> Unit = { _, _, _ -> },
@@ -66,8 +69,11 @@ fun SectionScreen(
         AppSection.SETTINGS -> SettingsScreen(
             coordinator = coordinator,
             account = account,
+            accounts = accounts,
             accountError = accountError,
-            onLogout = onLogout
+            onLogout = onLogout,
+            onSelectAccount = onSelectAccount,
+            onAddAccount = onAddAccount
         )
         else -> RowsScreen(section, coordinator)
     }

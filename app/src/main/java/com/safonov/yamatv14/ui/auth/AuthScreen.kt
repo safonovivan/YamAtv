@@ -44,7 +44,9 @@ fun AuthScreen(
     storageError: String?,
     notice: String?,
     onToken: (String) -> Boolean,
-    onAuthorized: () -> Unit
+    onAuthorized: () -> Unit,
+    /** Если задан — Back возвращает в приложение (добавление аккаунта из «Настроек»). */
+    onCancel: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -57,6 +59,8 @@ fun AuthScreen(
         val view = webView
         if (view != null && view.canGoBack()) {
             view.goBack()
+        } else if (onCancel != null) {
+            onCancel()
         } else {
             activity?.finish()
         }

@@ -51,12 +51,33 @@ class YandexApi(
             ?: account?.optString("displayName")?.takeIf { it.isNotBlank() }
             ?: "Яндекс Аккаунт"
         val plus = result.optJSONObject("plus")
+        val avatarUrl = account?.optString("avatarUrl")
+            ?.takeIf { it.isNotBlank() && it != "null" && it.startsWith("http") }
         return AuthAccount(
             uid = uid,
             login = login,
             hasPlus = plus?.optBoolean("hasPlus", false) == true,
-            plusKnown = plus != null
+            plusKnown = plus != null,
+            avatarUrl = avatarUrl
         )
+    }
+
+    /**
+     * Профиль для входа/добавления аккаунта: статус аккаунта и попытка получить аватар
+     * из Яндекс ID (если сервис недоступен — остаётся сохранённый или пустой аватар).
+     */
+    suspend fun accountProfile(token: String, fallbackAvatar: String? = null): AuthAccount {
+        val base = accountStatus(token)
+        val avatar = runCatching { accountAvatarUrl(token) }.getOrNull()
+            ?: base.avatarUrl
+            ?: fallbackAvatar
+        return base.copy(avatarUrl = avatar)
+    }
+
+    /** Аватар из `GET https://login.yandex.ru/info?format=json` (default_avatar_id). */
+    suspend fun accountAvatarUrl(token: String): String? {
+        val raw = network.get(AVATAR_INFO_URL, token)
+        return parseYandexAvatarUrl(raw)
     }
 
     suspend fun waveInfo(token: String): WaveTuning {
@@ -454,5 +475,20 @@ class YandexApi(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val AVATAR_INFO_URL = "https://login.yandex.ru/info?format=json"
     }
+}
+
+/**
+ * URL аватара из ответа login.yandex.ru/info: default_avatar_id → avatars.yandex.net/get-yapic/…/islands-200.
+ * Пустой/недоступный аватар или некорректный JSON → null (в UI будет буква логина).
+ */
+internal fun parseYandexAvatarUrl(json: String?): String? {
+    if (json.isNullOrBlank()) return null
+    val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+    if (obj.optBoolean("is_avatar_empty", false)) return null
+    val avatarId = obj.optString("default_avatar_id").takeIf { it.isNotBlank() && it != "null" }
+    if (avatarId != null) return "https://avatars.yandex.net/get-yapic/$avatarId/islands-200"
+    return obj.optString("avatar_url")
+        .takeIf { it.isNotBlank() && it != "null" && it.startsWith("http") }
 }

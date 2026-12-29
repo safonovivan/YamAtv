@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,9 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -38,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -45,8 +49,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,7 +62,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.safonov.yamatv14.data.auth.AuthAccount
+import com.safonov.yamatv14.data.auth.MAX_AUTH_ACCOUNTS
 import com.safonov.yamatv14.data.history.clampHistoryLimit
 import com.safonov.yamatv14.data.history.nextHistoryLimit
 import com.safonov.yamatv14.data.settings.AudioQuality
@@ -79,6 +90,8 @@ private const val KEY_ROW_LIMIT = "settings:rowLimit"
 private const val KEY_HISTORY_LIMIT = "settings:historyLimit"
 private const val KEY_AUDIO_QUALITY = "settings:audioQuality"
 private const val KEY_WAVE_MODE = "settings:waveMode"
+private const val KEY_ACCOUNT_PREFIX = "settings:account:"
+private const val KEY_ADD_ACCOUNT = "settings:account:add"
 private const val KEY_LOGOUT = "settings:logout"
 private const val KEY_DIALOG_CANCEL = "settings:logout:cancel"
 private const val KEY_DIALOG_CONFIRM = "settings:logout:confirm"
@@ -90,7 +103,10 @@ fun SettingsScreen(
     coordinator: FocusCoordinator,
     account: AuthAccount?,
     accountError: String?,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    accounts: List<AuthAccount> = listOfNotNull(account),
+    onSelectAccount: (Long) -> Unit = {},
+    onAddAccount: () -> Unit = {}
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
     val viewModel: SettingsViewModel = viewModel()
@@ -131,10 +147,16 @@ fun SettingsScreen(
     // Под «Выйти из аккаунта» есть подпись: при фокусе на карточке снизу держим запас,
     // чтобы подпись и нижний отступ списка оставались видны (замечание P9-03).
     val logoutBottomPx = with(density) { (RowPadding + 28.dp).toPx() }
-    val bringSpec = remember(marginPx, logoutBottomPx, listState, coordinator) {
+    val accountTopKeys = remember(accounts) {
+        buildSet {
+            accounts.forEach { add("$KEY_ACCOUNT_PREFIX${it.uid}") }
+            add(KEY_ADD_ACCOUNT)
+        }
+    }
+    val bringSpec = remember(marginPx, logoutBottomPx, listState, coordinator, accountTopKeys) {
         VerticalBringIntoViewSpec(
             marginPx = marginPx,
-            topKeys = setOf(KEY_CACHE_LIMIT),
+            topKeys = accountTopKeys,
             coordinator = coordinator,
             listState = listState,
             bottomMarginByKey = mapOf(KEY_LOGOUT to logoutBottomPx)
@@ -177,13 +199,15 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.sp
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = account?.login?.takeIf { it.isNotBlank() } ?: "Яндекс Аккаунт",
-                                color = Yam.TextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Spacer(Modifier.height(10.dp))
+                            AccountRow(
+                                accounts = accounts,
+                                activeUid = account?.uid,
+                                coordinator = coordinator,
+                                onSelectAccount = onSelectAccount,
+                                onAddAccount = onAddAccount
                             )
+                            Spacer(Modifier.height(8.dp))
                             Text(
                                 text = when {
                                     account?.plusKnown != true -> "Статус подписки неизвестен"
@@ -424,11 +448,161 @@ fun SettingsScreen(
         if (dialogOpen) {
             LogoutConfirmDialog(
                 coordinator = coordinator,
+                login = account?.login,
                 onCancel = { closeDialog() },
                 onConfirm = {
+                    val remaining = accounts.any { it.uid != account?.uid }
                     dialogOpen = false
                     onLogout()
+                    if (remaining) {
+                        val immediate = coordinator.focusNow(KEY_LOGOUT)
+                        if (!immediate) coordinator.request(KEY_LOGOUT)
+                    }
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountRow(
+    accounts: List<AuthAccount>,
+    activeUid: Long?,
+    coordinator: FocusCoordinator,
+    onSelectAccount: (Long) -> Unit,
+    onAddAccount: () -> Unit
+) {
+    val visible = accounts.take(MAX_AUTH_ACCOUNTS)
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        visible.forEachIndexed { index, account ->
+            AccountCircle(
+                login = account.login,
+                avatarUrl = account.avatarUrl,
+                active = account.uid == activeUid,
+                isAdd = false,
+                key = "$KEY_ACCOUNT_PREFIX${account.uid}",
+                exitsLeft = index == 0,
+                coordinator = coordinator,
+                onClick = { if (account.uid != activeUid) onSelectAccount(account.uid) }
+            )
+        }
+        if (visible.size < MAX_AUTH_ACCOUNTS) {
+            AccountCircle(
+                login = null,
+                avatarUrl = null,
+                active = false,
+                isAdd = true,
+                key = KEY_ADD_ACCOUNT,
+                exitsLeft = visible.isEmpty(),
+                coordinator = coordinator,
+                onClick = onAddAccount
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountCircle(
+    login: String?,
+    avatarUrl: String?,
+    active: Boolean,
+    isAdd: Boolean,
+    key: String,
+    exitsLeft: Boolean,
+    coordinator: FocusCoordinator,
+    onClick: () -> Unit
+) {
+    val shape = CircleShape
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(108.dp)
+    ) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier
+                .size(84.dp)
+                .focusTarget(
+                    key = key,
+                    slot = SLOT_CONTENT,
+                    coordinator = coordinator,
+                    exitsLeft = exitsLeft
+                ),
+            shape = CardDefaults.shape(shape),
+            colors = CardDefaults.colors(
+                containerColor = if (active) Yam.Accent.copy(alpha = 0.2f) else Yam.Surface,
+                focusedContainerColor = if (active) Yam.Accent.copy(alpha = 0.3f) else Yam.SurfaceHigh
+            ),
+            scale = CardDefaults.scale(focusedScale = 1.05f),
+            border = CardDefaults.border(
+                border = Border(
+                    border = BorderStroke(
+                        if (active) 3.dp else 1.dp,
+                        if (active) Yam.Accent else Color.White.copy(alpha = 0.12f)
+                    ),
+                    shape = shape
+                ),
+                focusedBorder = Border(
+                    border = BorderStroke(3.dp, Yam.Accent),
+                    shape = shape
+                )
+            )
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (isAdd) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Добавить аккаунт",
+                        tint = Yam.Accent,
+                        modifier = Modifier.size(36.dp)
+                    )
+                } else {
+                    AccountAvatar(
+                        login = login.orEmpty(),
+                        avatarUrl = avatarUrl,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (isAdd) "Добавить" else login?.takeIf { it.isNotBlank() } ?: "Аккаунт",
+            color = if (active) Yam.Accent else Yam.TextSecondary,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun AccountAvatar(
+    login: String,
+    avatarUrl: String?,
+    modifier: Modifier = Modifier
+) {
+    var failed by remember(avatarUrl) { mutableStateOf(false) }
+    val url = avatarUrl?.takeIf { it.isNotBlank() && !failed }
+    if (url != null) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onError = { failed = true },
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(Yam.Accent.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = login.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                color = Yam.TextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     }
@@ -667,6 +841,7 @@ private fun updateStatusText(state: UpdateUiState): String? = when (state) {
 @Composable
 private fun LogoutConfirmDialog(
     coordinator: FocusCoordinator,
+    login: String?,
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -691,7 +866,11 @@ private fun LogoutConfirmDialog(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Токен и данные аккаунта будут удалены. Понадобится войти заново.",
+                text = if (!login.isNullOrBlank()) {
+                    "Аккаунт «$login» будет удалён с устройства. Понадобится войти заново."
+                } else {
+                    "Токен и данные аккаунта будут удалены. Понадобится войти заново."
+                },
                 color = Yam.TextSecondary,
                 fontSize = 15.sp
             )

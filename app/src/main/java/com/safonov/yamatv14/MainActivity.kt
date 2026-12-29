@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
             intent?.getStringExtra(DEBUG_FAKE_TOKEN)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { token ->
-                    container.authStore.saveToken(token)
+                    container.authStore.storePendingToken(token)
                 }
         }
         setContent {
