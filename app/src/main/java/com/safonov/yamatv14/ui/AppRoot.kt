@@ -74,6 +74,7 @@ import com.safonov.yamatv14.ui.screens.DetailScreen
 import com.safonov.yamatv14.ui.screens.HomeScreen
 import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
+import com.safonov.yamatv14.ui.screens.TrendsAllScreen
 import com.safonov.yamatv14.ui.screens.TrendsScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
@@ -362,6 +363,7 @@ private fun AuthorizedRoot(
         if (contentSection == AppSection.TRENDS) trendsViewModel.load()
     }
     val allRow: DemoRowData? = allRowId?.let { id -> homeRows.firstOrNull { it.id == id } }
+    val trendsAll = trendsState.all
     val detailTarget = detailState.target
     val activeDetailKey = detailKey?.takeIf { it == detailTarget?.key }
     val detailOpen = activeDetailKey != null
@@ -370,11 +372,13 @@ private fun AuthorizedRoot(
     }
     val contentId = when {
         activeDetailKey != null -> "detail:$activeDetailKey"
+        trendsAll != null -> "trendsall:${trendsAll.blockId}"
         allRow != null -> "all:${allRow.id}"
         else -> contentSection.id
     }
     val contentFirstKey = when {
         activeDetailKey != null -> detailFirstKey ?: detailTopKey(activeDetailKey)
+        trendsAll != null -> "trendsall:${trendsAll.blockId}:top"
         allRow != null -> "all:${allRow.id}:${allRow.items.first().id}"
         else -> contentSection.firstFocusKey
     }
@@ -713,7 +717,22 @@ private fun AuthorizedRoot(
             }
         }
 
+        /** «Все» ленты «Трендов»: полный список по `/landing/block/{blockId}/entities`. */
+        fun openTrendsAll(blockId: String) {
+            trendsViewModel.openAll(blockId)
+            val key = "trendsall:$blockId:top"
+            coordinator.request(key, fallback = key)
+        }
+
+        fun closeTrendsAll() {
+            val blockId = trendsState.all?.blockId
+            trendsViewModel.closeAll()
+            val origin = blockId?.let { "trends:row:$it:all" }
+            if (origin != null) coordinator.request(origin, fallback = origin)
+        }
+
         fun openSection(target: AppSection, originKey: String) {
+            if (trendsState.all != null) trendsViewModel.closeAll()
             if (target == AppSection.PLAYER) {
                 openPlayer(originKey)
                 return
@@ -845,6 +864,7 @@ private fun AuthorizedRoot(
                 waveSettingsOpen -> closeWaveSettings()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
+                trendsAll != null -> closeTrendsAll()
                 nestedPage != null || allRowId != null || section != AppSection.HOME -> goHomeByBack()
                 current != null && current.startsWith("sidebar:") -> activity?.finish()
                 else -> coordinator.request("sidebar:${section.id}")
@@ -930,6 +950,18 @@ private fun AuthorizedRoot(
                                     openTrack(track, detailState.tracks, originKey, kind, source)
                                 }
                             )
+                            trendsAll != null -> TrendsAllScreen(
+                                blockId = trendsAll.blockId,
+                                title = trendsAll.title,
+                                items = trendsAll.items,
+                                loading = trendsAll.loading,
+                                error = trendsAll.error,
+                                coordinator = coordinator,
+                                onRetry = { trendsViewModel.retryAll() },
+                                onItemClick = { item, key ->
+                                    openTrendsItem(trendsAll.blockId, item, key)
+                                }
+                            )
                             allRow != null -> AllItemsScreen(
                                 row = allRow,
                                 coordinator = coordinator,
@@ -963,6 +995,7 @@ private fun AuthorizedRoot(
                                 loading = trendsState.loading,
                                 error = trendsState.error,
                                 onRetry = { trendsViewModel.load() },
+                                onOpenAll = { blockId -> openTrendsAll(blockId) },
                                 onOpenItem = { blockId, item, originKey ->
                                     openTrendsItem(blockId, item, originKey)
                                 }

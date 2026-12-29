@@ -6,6 +6,7 @@
 package com.safonov.yamatv14.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ import com.safonov.yamatv14.data.trends.TrendsItem
 import com.safonov.yamatv14.ui.components.DemoItem
 import com.safonov.yamatv14.ui.components.DemoRow
 import com.safonov.yamatv14.ui.components.RowPadding
+import com.safonov.yamatv14.ui.components.TrackListItem
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import com.safonov.yamatv14.ui.focus.VerticalBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
@@ -46,10 +49,13 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.theme.Yam
 
 internal const val TRENDS_RETRY_KEY = "trends:retry"
+/** Сколько карточек ленты показывается в полосе (остальное — на экране «Все»). */
+internal const val TRENDS_ROW_LIMIT = 5
 
 /**
  * «Тренды»: серверные ленты скелетона mobile_popular (кроме «Топ концертов» и
  * «Альбомов с видеошотами»). Ленты приходят с сервера при каждом открытии экрана.
+ * В полосе — карточка «Все» и до [TRENDS_ROW_LIMIT] позиций ленты.
  */
 @Composable
 fun TrendsScreen(
@@ -58,6 +64,7 @@ fun TrendsScreen(
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
+    onOpenAll: (blockId: String) -> Unit,
     onOpenItem: (blockId: String, item: TrendsItem, originKey: String) -> Unit
 ) {
     val slot = "content:${AppSection.TRENDS.id}"
@@ -114,16 +121,23 @@ fun TrendsScreen(
             }
             if (!loading && blocks.isEmpty() && error != null) {
                 item(key = "retry") {
-                    TrendsRetryCard(coordinator = coordinator, slot = slot, onRetry = onRetry)
+                    TrendsRetryCard(
+                        coordinator = coordinator,
+                        slot = slot,
+                        key = TRENDS_RETRY_KEY,
+                        onRetry = onRetry
+                    )
                 }
             }
             items(blocks, key = { it.id }) { block ->
                 DemoRow(
                     title = block.title,
-                    items = block.items.map { DemoItem(it.id, it.title, it.subtitle, it.coverUri) },
+                    items = block.items.take(TRENDS_ROW_LIMIT)
+                        .map { DemoItem(it.id, it.title, it.subtitle, it.coverUri) },
                     rowKey = "trends:row:${block.id}",
                     slot = slot,
                     coordinator = coordinator,
+                    onSeeAll = { onOpenAll(block.id) },
                     onItemClick = { demoItem ->
                         val trendsItem = block.items.firstOrNull { it.id == demoItem.id }
                             ?: return@DemoRow
@@ -135,10 +149,125 @@ fun TrendsScreen(
     }
 }
 
+/**
+ * Экран «Все» ленты «Трендов»: полный список ленты по `/landing/block/{blockId}/entities`
+ * (в полосе показывается только превью из 5 позиций).
+ */
+@Composable
+fun TrendsAllScreen(
+    blockId: String,
+    title: String,
+    items: List<TrendsItem>,
+    loading: Boolean,
+    error: String?,
+    coordinator: FocusCoordinator,
+    onRetry: () -> Unit,
+    onItemClick: (TrendsItem, String) -> Unit
+) {
+    val slot = "content:trendsall:$blockId"
+    val topKey = "trendsall:$blockId:top"
+    val retryKey = "trendsall:$blockId:retry"
+    val listState = rememberLazyListState()
+    val marginPx = with(LocalDensity.current) { RowPadding.toPx() }
+    val bringSpec = remember(marginPx, listState, coordinator, topKey) {
+        VerticalBringIntoViewSpec(
+            marginPx = marginPx,
+            topKeys = setOf(topKey),
+            coordinator = coordinator,
+            listState = listState
+        )
+    }
+
+    // После загрузки полного списка — фокус на первую строку (если фокус на шапке).
+    LaunchedEffect(loading, items) {
+        if (loading) return@LaunchedEffect
+        if (coordinator.currentKey == topKey) {
+            val first = items.firstOrNull() ?: return@LaunchedEffect
+            coordinator.request("trendsall:$blockId:${first.id}")
+        }
+    }
+
+    CompositionLocalProvider(LocalBringIntoViewSpec provides bringSpec) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 24.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "top") {
+                Column(
+                    Modifier
+                        .padding(horizontal = RowPadding)
+                        .focusTarget(
+                            key = topKey,
+                            slot = slot,
+                            coordinator = coordinator,
+                            exitsLeft = true
+                        )
+                        .focusable()
+                ) {
+                    Text(
+                        text = "Все",
+                        color = Yam.TextPrimary,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = title,
+                        color = Yam.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    if (loading) {
+                        Text(
+                            text = "Загружаем…",
+                            color = Yam.TextSecondary,
+                            fontSize = 13.sp
+                        )
+                    } else if (error != null) {
+                        Text(
+                            text = "Не удалось загрузить ленту: $error",
+                            color = Yam.Love,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+            if (!loading && error != null) {
+                item(key = "retry") {
+                    TrendsRetryCard(
+                        coordinator = coordinator,
+                        slot = slot,
+                        key = retryKey,
+                        onRetry = onRetry
+                    )
+                }
+            }
+            itemsIndexed(items, key = { _, item -> item.id }) { _, item ->
+                val key = "trendsall:$blockId:${item.id}"
+                TrackListItem(
+                    title = item.title,
+                    artist = item.subtitle,
+                    coverUri = item.coverUri,
+                    onClick = { onItemClick(item, key) },
+                    modifier = Modifier
+                        .padding(horizontal = RowPadding)
+                        .focusTarget(
+                            key = key,
+                            slot = slot,
+                            coordinator = coordinator,
+                            exitsLeft = true
+                        )
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TrendsRetryCard(
     coordinator: FocusCoordinator,
     slot: String,
+    key: String,
     onRetry: () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -149,7 +278,7 @@ private fun TrendsRetryCard(
             .fillMaxWidth()
             .height(52.dp)
             .focusTarget(
-                key = TRENDS_RETRY_KEY,
+                key = key,
                 slot = slot,
                 coordinator = coordinator,
                 exitsLeft = true

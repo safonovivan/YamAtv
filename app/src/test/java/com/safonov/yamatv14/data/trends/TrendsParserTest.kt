@@ -113,4 +113,19 @@ class TrendsParserTest {
         assertEquals(1, items.size)
         assertEquals("Ок", items.first().title)
     }
+
+    @Test
+    fun items_parsesPlaylistItemFromEntitiesEndpoint() {
+        val body = """
+            {"items":[{"type":"playlist_item","data":{"playlist":{"uid":106946022,"kind":1019,"title":"От Санта-Клауса","cover":{"uri":"avatars.yandex.net/get-music-user-playlist/11418140/106946022.1019.10749/%%?1796377310749"}},"trailer":{"available":true}}}]}
+        """.trimIndent()
+        val items = parseTrendsItems(body)
+        assertEquals(1, items.size)
+        val item = items.first()
+        assertEquals(TrendsItemKind.PLAYLIST, item.kind)
+        assertEquals("playlist:106946022:1019", item.id)
+        assertEquals("От Санта-Клауса", item.title)
+        assertEquals(106946022L, item.ownerUid)
+        assertEquals(1019, item.playlistKind)
+    }
 }

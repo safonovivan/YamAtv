@@ -398,6 +398,15 @@ class YandexApi(
         }
     }
 
+    /**
+     * Полный список ленты «Трендов»: `GET /landing/block/{blockId}/entities`
+     * (превью из скелетона отдаёт только 8 элементов, здесь — весь список).
+     */
+    suspend fun trendsBlockEntities(token: String, blockId: String): List<TrendsItem> {
+        val body = network.get("/landing/block/$blockId/entities", token)
+        return parseTrendsItems(body)
+    }
+
     private suspend fun resolveTracks(token: String, items: JSONArray): List<Track> {
         val objects = items.objects()
         if (objects.isEmpty()) return emptyList()
