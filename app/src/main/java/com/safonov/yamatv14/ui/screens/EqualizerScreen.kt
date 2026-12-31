@@ -139,8 +139,10 @@ fun EqualizerScreen(
                             title = "Эквалайзер",
                             value = if (state.enabled) "Вкл" else "Выкл",
                             onClick = { viewModel.toggleEnabled() },
-                            onLeft = { viewModel.setEnabled(false) },
-                            onRight = { viewModel.setEnabled(true) },
+                            // Стрелки на верхней карточке не используются: Left — выход в сайдбар
+                            // (exitsLeft), переключение — только по OK.
+                            onLeft = {},
+                            onRight = {},
                             valueWidth = 80.dp,
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
@@ -179,11 +181,12 @@ fun EqualizerScreen(
                             valueWidth = 150.dp,
                             modifier = Modifier
                                 .padding(horizontal = RowPadding)
+                                // Без exitsLeft: Left/Right меняют пресет (R-086); в сайдбар —
+                                // Left с верхней карточки «Эквалайзер».
                                 .focusTarget(
                                     key = KEY_EQUALIZER_PRESET,
                                     slot = SLOT_EQUALIZER,
-                                    coordinator = coordinator,
-                                    exitsLeft = true
+                                    coordinator = coordinator
                                 )
                         )
                         Spacer(Modifier.height(4.dp))
@@ -208,17 +211,17 @@ fun EqualizerScreen(
                         valueWidth = 110.dp,
                         modifier = Modifier
                             .padding(horizontal = RowPadding)
+                            // Без exitsLeft: Left/Right меняют уровень полосы (R-086).
                             .focusTarget(
                                 key = equalizerBandKey(index),
                                 slot = SLOT_EQUALIZER,
-                                coordinator = coordinator,
-                                exitsLeft = true
+                                coordinator = coordinator
                             )
                     )
                 }
                 item(key = "bandsHint") {
                     Text(
-                        text = "◀ ▶ — уровень полосы ±1 дБ, OK — сброс полосы к 0 дБ",
+                        text = "◀ ▶ — уровень полосы ±0,1 дБ, OK — сброс полосы к 0 дБ",
                         color = Yam.TextSecondary,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = RowPadding)

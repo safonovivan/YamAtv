@@ -77,7 +77,9 @@ class EqualizerStore(context: Context) {
 
 /** Диапазон уровней в миллибеллах: 100 мБ = 1 дБ, ±1500 мБ = ±15 дБ (P15-01). */
 const val EQUALIZER_MAX_MILLIBEL: Int = 1500
-const val EQUALIZER_STEP_MILLIBEL: Int = 100
+
+/** Шаг ручной полосы: 10 мБ = 0,1 дБ (R-086, было 1 дБ). */
+const val EQUALIZER_STEP_MILLIBEL: Int = 10
 
 /** Число полос эквалайзера: 10 стандартных полос (P15-01, было 5 у системного эффекта). */
 const val EQUALIZER_BAND_COUNT: Int = 10

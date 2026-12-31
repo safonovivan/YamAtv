@@ -23,14 +23,14 @@ class EqualizerTest {
     }
 
     @Test
-    fun shiftBandLevel_stepsByStepAndClamps() {
-        assertEquals(100, shiftBandLevel(0, 1))
-        assertEquals(-100, shiftBandLevel(0, -1))
-        assertEquals(1500, shiftBandLevel(1400, 1))
+    fun shiftBandLevel_stepsByTenthOfDecibelAndClamps() {
+        assertEquals(10, shiftBandLevel(0, 1))
+        assertEquals(-10, shiftBandLevel(0, -1))
+        assertEquals(1500, shiftBandLevel(1490, 1))
         assertEquals(1500, shiftBandLevel(1500, 1))
-        assertEquals(-1500, shiftBandLevel(-1400, -1))
+        assertEquals(-1500, shiftBandLevel(-1490, -1))
         assertEquals(-1500, shiftBandLevel(-1500, -1))
-        assertEquals(0, shiftBandLevel(500, -5))
+        assertEquals(0, shiftBandLevel(50, -5))
     }
 
     @Test
@@ -75,6 +75,8 @@ class EqualizerTest {
     @Test
     fun levelLabels_useSignedDecibels() {
         assertEquals("0 дБ", levelDbLabel(0))
+        assertEquals("+0,1 дБ", levelDbLabel(10))
+        assertEquals("−0,1 дБ", levelDbLabel(-10))
         assertEquals("+4 дБ", levelDbLabel(400))
         assertEquals("−2 дБ", levelDbLabel(-200))
         assertEquals("+0,5 дБ", levelDbLabel(50))
