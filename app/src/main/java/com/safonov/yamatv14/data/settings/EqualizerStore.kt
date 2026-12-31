@@ -7,9 +7,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 /**
- * Настройки эквалайзера (P10-04): включён/выключен, выбранный пресет и ручные уровни полос.
+ * Настройки эквалайзера (P10-04, P15-01): включён/выключен, выбранный пресет и ручные уровни полос.
  * Хранится в SharedPreferences `ui_prefs`; по умолчанию эквалайзер выключен (звук как раньше).
- * [EqualizerSettings.preset] = [EqualizerSettings.PRESET_CUSTOM] — ручной режим (уровни из bandLevels).
+ * Уровни — в миллибеллах (100 мБ = 1 дБ). [EqualizerSettings.preset] = [EqualizerSettings.PRESET_CUSTOM] —
+ * ручной режим (уровни из bandLevels), иначе — пресет из [EqualizerPresets].
  */
 data class EqualizerSettings(
     val enabled: Boolean = false,
@@ -74,9 +75,18 @@ class EqualizerStore(context: Context) {
     }
 }
 
-/** Диапазон уровней в миллибеллах (как отдаёт android.media.audiofx.Equalizer). */
+/** Диапазон уровней в миллибеллах: 100 мБ = 1 дБ, ±1500 мБ = ±15 дБ (P15-01). */
 const val EQUALIZER_MAX_MILLIBEL: Int = 1500
 const val EQUALIZER_STEP_MILLIBEL: Int = 100
+
+/** Число полос эквалайзера: 10 стандартных полос (P15-01, было 5 у системного эффекта). */
+const val EQUALIZER_BAND_COUNT: Int = 10
+
+/** Центральные частоты полос 10-полосного эквалайзера (ISO), в миллигерцах. */
+val EQUALIZER_BAND_FREQUENCIES_MILLIHZ: List<Int> = listOf(
+    31_500, 63_000, 125_000, 250_000, 500_000,
+    1_000_000, 2_000_000, 4_000_000, 8_000_000, 16_000_000
+)
 
 /** Уровни для ручного режима: сохранённые, если их ровно столько, сколько полос; иначе нули. */
 internal fun equalizerCustomLevels(saved: List<Int>, bandCount: Int): List<Int> =
@@ -113,9 +123,9 @@ internal fun bandFrequencyLabel(millihertz: Int): String {
     }
 }
 
-/** Короткая подпись уровня в дБ: «+3 дБ», «−2 дБ», «0 дБ». */
+/** Короткая подпись уровня в дБ: «+3 дБ», «−2 дБ», «0 дБ» (100 мБ = 1 дБ). */
 internal fun levelDbLabel(millibel: Int): String {
-    val db = millibel / 1000.0
+    val db = millibel / 100.0
     val sign = when {
         db > 0 -> "+"
         db < 0 -> "−"

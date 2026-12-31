@@ -67,8 +67,8 @@ private const val SLOT_EQUALIZER = "content:equalizer"
 private fun equalizerBandKey(index: Int): String = "equalizer:band:$index"
 
 /**
- * Экран «Эквалайзер» (P10-04): включение/выключение, пресеты устройства и ручные полосы.
- * Все действия идут через [EqualizerController] на фиксированной сессии ExoPlayer.
+ * Экран «Эквалайзер» (P10-04 → P15-01): включение/выключение, пресеты и 10 ручных полос.
+ * Все действия идут через [EqualizerController] — это собственный эквалайзер в тракте ExoPlayer.
  */
 @Composable
 fun EqualizerScreen(

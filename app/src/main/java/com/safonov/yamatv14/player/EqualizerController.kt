@@ -1,15 +1,18 @@
 package com.safonov.yamatv14.player
 
-import android.content.Context
-import android.media.audiofx.Equalizer
+import com.safonov.yamatv14.data.settings.EQUALIZER_BAND_COUNT
+import com.safonov.yamatv14.data.settings.EQUALIZER_BAND_FREQUENCIES_MILLIHZ
+import com.safonov.yamatv14.data.settings.EQUALIZER_MAX_MILLIBEL
+import com.safonov.yamatv14.data.settings.EQUALIZER_STEP_MILLIBEL
+import com.safonov.yamatv14.data.settings.EqualizerPresets
 import com.safonov.yamatv14.data.settings.EqualizerSettings
 import com.safonov.yamatv14.data.settings.EqualizerStore
-import com.safonov.yamatv14.data.settings.EQUALIZER_STEP_MILLIBEL
 import com.safonov.yamatv14.data.settings.bandFrequencyLabel
 import com.safonov.yamatv14.data.settings.equalizerCustomLevels
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,110 +32,71 @@ data class EqualizerUiState(
     val preset: Int = EqualizerSettings.PRESET_CUSTOM,
     val presetNames: List<String> = emptyList(),
     val bands: List<EqualizerBand> = emptyList(),
-    val minMillibel: Int = -1500,
-    val maxMillibel: Int = 1500
+    val minMillibel: Int = -EQUALIZER_MAX_MILLIBEL,
+    val maxMillibel: Int = EQUALIZER_MAX_MILLIBEL
 )
 
 /**
- * Эквалайзер (P10-04) на фиксированной аудиосессии ExoPlayer ([audioSessionId]):
- * системный `android.media.audiofx.Equalizer`, пресеты устройства и ручные полосы.
- * Настройки живут в [EqualizerStore]; при пересоздании ExoPlayer сессия та же,
- * поэтому эффект продолжает действовать без перепривязки.
+ * Эквалайзер (P10-04 → P15-01): 10 полос в аудиотракте ExoPlayer ([EqualizerAudioProcessor]),
+ * пресеты [EqualizerPresets] и ручные полосы. Системный `android.media.audiofx.Equalizer`
+ * больше не используется: звук меняется только у нашего плеера, без просадки громкости.
+ * Настройки живут в [EqualizerStore]; при пересоздании ExoPlayer процессор тот же.
  */
 class EqualizerController(
-    context: Context,
-    private val audioSessionId: Int,
+    private val processor: EqualizerAudioProcessor,
     private val store: EqualizerStore
 ) {
-    private val appContext = context.applicationContext
-    private var equalizer: Equalizer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val _state = MutableStateFlow(EqualizerUiState())
+    private val _state = MutableStateFlow(buildUiState(store.settings.value))
     val state: StateFlow<EqualizerUiState> = _state.asStateFlow()
 
     init {
-        openEffect()
+        apply(store.settings.value)
         scope.launch {
-            store.settings.collect { applySettings(it) }
+            store.settings.collect { apply(it) }
         }
     }
 
-    private fun openEffect() {
-        val eq = try {
-            Equalizer(0, audioSessionId)
-        } catch (e: Exception) {
-            _state.value = EqualizerUiState(
-                supported = false,
-                error = "Эквалайзер не поддерживается на этом устройстве"
-            )
-            return
-        }
-        equalizer = eq
-        runCatching {
-            val bandCount = eq.numberOfBands.toInt()
-            val range = eq.bandLevelRange
-            val presetCount = eq.numberOfPresets.toInt()
-            val presetNames = (0 until presetCount).map { index ->
-                presetDisplayName(eq.getPresetName(index.toShort()))
-            }
-            val bands = (0 until bandCount).map { index ->
-                val freq = eq.getCenterFreq(index.toShort())
-                EqualizerBand(index = index, centerFreqMilliHz = freq, label = bandFrequencyLabel(freq), levelMillibel = 0)
-            }
-            _state.value = EqualizerUiState(
-                supported = true,
-                error = null,
-                enabled = eq.enabled,
-                preset = EqualizerSettings.PRESET_CUSTOM,
-                presetNames = presetNames,
-                bands = bands,
-                minMillibel = range.getOrNull(0)?.toInt() ?: -1500,
-                maxMillibel = range.getOrNull(1)?.toInt() ?: 1500
-            )
-        }.onFailure {
-            runCatching { eq.release() }
-            equalizer = null
-            _state.value = EqualizerUiState(
-                supported = false,
-                error = "Эквалайзер не поддерживается на этом устройстве"
-            )
-        }
+    /** Уровни (миллибеллы) по числу полос: из пресета или сохранённые ручные. */
+    private fun levelsFor(settings: EqualizerSettings): List<Int> {
+        val presetLevels = EqualizerPresets.levelsFor(settings.preset)
+        return presetLevels ?: equalizerCustomLevels(settings.bandLevels, EQUALIZER_BAND_COUNT)
     }
 
-    private fun applySettings(settings: EqualizerSettings) {
-        val eq = equalizer
-        if (eq == null) {
-            _state.value = _state.value.copy(enabled = settings.enabled, preset = settings.preset)
-            return
-        }
-        runCatching {
-            val bandCount = eq.numberOfBands.toInt()
-            val presetCount = eq.numberOfPresets.toInt()
-            val levels: List<Int>
-            if (settings.preset == EqualizerSettings.PRESET_CUSTOM || presetCount <= 0) {
-                levels = equalizerCustomLevels(settings.bandLevels, bandCount)
-                levels.forEachIndexed { index, level ->
-                    val clamped = level.coerceIn(-1500, 1500)
-                    eq.setBandLevel(index.toShort(), clamped.toShort())
-                }
-            } else {
-                val presetIndex = settings.preset.coerceIn(0, presetCount - 1)
-                eq.usePreset(presetIndex.toShort())
-                levels = (0 until bandCount).map { index -> eq.getBandLevel(index.toShort()).toInt() }
-            }
-            eq.enabled = settings.enabled
-            _state.value = _state.value.copy(
-                supported = true,
-                error = null,
-                enabled = settings.enabled,
-                preset = if (presetCount <= 0) EqualizerSettings.PRESET_CUSTOM else settings.preset,
-                bands = _state.value.bands.mapIndexed { index, band ->
-                    band.copy(levelMillibel = levels.getOrElse(index) { 0 })
-                }
+    private fun buildUiState(settings: EqualizerSettings): EqualizerUiState {
+        val levels = levelsFor(settings)
+        return EqualizerUiState(
+            supported = true,
+            error = null,
+            enabled = settings.enabled,
+            preset = normalPreset(settings.preset),
+            presetNames = EqualizerPresets.names,
+            bands = bandsWithLevels(levels),
+            minMillibel = -EQUALIZER_MAX_MILLIBEL,
+            maxMillibel = EQUALIZER_MAX_MILLIBEL
+        )
+    }
+
+    private fun normalPreset(preset: Int): Int =
+        if (EqualizerPresets.levelsFor(preset) != null) preset else EqualizerSettings.PRESET_CUSTOM
+
+    private fun bandsWithLevels(levels: List<Int>): List<EqualizerBand> =
+        EQUALIZER_BAND_FREQUENCIES_MILLIHZ.mapIndexed { index, centerFreqMilliHz ->
+            EqualizerBand(
+                index = index,
+                centerFreqMilliHz = centerFreqMilliHz,
+                label = bandFrequencyLabel(centerFreqMilliHz),
+                levelMillibel = levels.getOrElse(index) { 0 }
             )
-        }.onFailure {
-            _state.value = _state.value.copy(error = "Не удалось применить настройки эквалайзера")
         }
+
+    private fun apply(settings: EqualizerSettings) {
+        val levels = levelsFor(settings)
+        processor.setEnabled(settings.enabled)
+        processor.setBandGainsDb(
+            FloatArray(EQUALIZER_BAND_COUNT) { index -> levels.getOrElse(index) { 0 } / 100f }
+        )
+        _state.value = buildUiState(settings)
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -140,7 +104,7 @@ class EqualizerController(
     }
 
     fun setPreset(preset: Int) {
-        store.setPreset(preset)
+        store.setPreset(normalPreset(preset))
     }
 
     /** Меняет уровень одной полосы на [deltaSteps] шагов по 1 дБ и переводит в ручной режим. */
@@ -168,21 +132,6 @@ class EqualizerController(
     }
 
     fun release() {
-        runCatching { equalizer?.release() }
-        equalizer = null
-    }
-
-    private fun presetDisplayName(raw: String): String = when (raw.trim().lowercase()) {
-        "normal" -> "Обычный"
-        "classical" -> "Классика"
-        "dance" -> "Танцы"
-        "flat" -> "Плоский"
-        "folk" -> "Фолк"
-        "heavy metal" -> "Хэви-метал"
-        "hip hop" -> "Хип-хоп"
-        "jazz" -> "Джаз"
-        "pop" -> "Поп"
-        "rock" -> "Рок"
-        else -> raw.trim()
+        scope.cancel()
     }
 }

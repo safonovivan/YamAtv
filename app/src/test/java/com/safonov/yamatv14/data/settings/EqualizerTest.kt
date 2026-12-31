@@ -1,6 +1,8 @@
 package com.safonov.yamatv14.data.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EqualizerTest {
@@ -8,8 +10,11 @@ class EqualizerTest {
     @Test
     fun customLevels_useSavedWhenCountMatchesElseZeros() {
         assertEquals(listOf(300, -200, 0), equalizerCustomLevels(listOf(300, -200, 0), 3))
-        assertEquals(listOf(0, 0, 0, 0, 0), equalizerCustomLevels(listOf(300), 5))
-        assertEquals(listOf(0, 0), equalizerCustomLevels(emptyList(), 2))
+        assertEquals(
+            List(EQUALIZER_BAND_COUNT) { 0 },
+            equalizerCustomLevels(listOf(300, -200, 0, 0, 0), EQUALIZER_BAND_COUNT)
+        )
+        assertEquals(List(EQUALIZER_BAND_COUNT) { 0 }, equalizerCustomLevels(emptyList(), EQUALIZER_BAND_COUNT))
     }
 
     @Test
@@ -30,7 +35,7 @@ class EqualizerTest {
 
     @Test
     fun presetShift_clampsAcrossPresetsAndCustom() {
-        // 3 пресета устройства (0,1,2) + «Свой» (-1)
+        // 3 пресета (0,1,2) + «Свой» (-1)
         assertEquals(0, shiftEqualizerPreset(0, -1, 3))
         assertEquals(1, shiftEqualizerPreset(0, 1, 3))
         assertEquals(EqualizerSettings.PRESET_CUSTOM, shiftEqualizerPreset(2, 1, 3))
@@ -58,11 +63,51 @@ class EqualizerTest {
     }
 
     @Test
+    fun tenBandFrequencies_haveIsoLabels() {
+        assertEquals(EQUALIZER_BAND_COUNT, EQUALIZER_BAND_FREQUENCIES_MILLIHZ.size)
+        assertEquals("31,5 Гц", bandFrequencyLabel(EQUALIZER_BAND_FREQUENCIES_MILLIHZ[0]))
+        assertEquals("63 Гц", bandFrequencyLabel(EQUALIZER_BAND_FREQUENCIES_MILLIHZ[1]))
+        assertEquals("125 Гц", bandFrequencyLabel(EQUALIZER_BAND_FREQUENCIES_MILLIHZ[2]))
+        assertEquals("1 кГц", bandFrequencyLabel(EQUALIZER_BAND_FREQUENCIES_MILLIHZ[5]))
+        assertEquals("16 кГц", bandFrequencyLabel(EQUALIZER_BAND_FREQUENCIES_MILLIHZ[9]))
+    }
+
+    @Test
     fun levelLabels_useSignedDecibels() {
         assertEquals("0 дБ", levelDbLabel(0))
-        assertEquals("+3 дБ", levelDbLabel(3000))
-        assertEquals("−2 дБ", levelDbLabel(-2000))
-        assertEquals("+0,5 дБ", levelDbLabel(500))
-        assertEquals("−1,5 дБ", levelDbLabel(-1500))
+        assertEquals("+4 дБ", levelDbLabel(400))
+        assertEquals("−2 дБ", levelDbLabel(-200))
+        assertEquals("+0,5 дБ", levelDbLabel(50))
+        assertEquals("−1,5 дБ", levelDbLabel(-150))
+        assertEquals("+15 дБ", levelDbLabel(1500))
+        assertEquals("+3,9 дБ", levelDbLabel(389))
+    }
+
+    @Test
+    fun presets_tenNamedPresetsWithTenBands() {
+        assertEquals(10, EqualizerPresets.names.size)
+        assertEquals(10, EqualizerPresets.levelsMillibel.size)
+        EqualizerPresets.levelsMillibel.forEach { levels ->
+            assertEquals(EQUALIZER_BAND_COUNT, levels.size)
+            levels.forEach { level ->
+                assertTrue(level in -EQUALIZER_MAX_MILLIBEL..EQUALIZER_MAX_MILLIBEL)
+            }
+        }
+        assertEquals("Хэви-метал", EqualizerPresets.names[5])
+        assertNull(EqualizerPresets.levelsFor(EqualizerSettings.PRESET_CUSTOM))
+        assertNull(EqualizerPresets.levelsFor(10))
+    }
+
+    @Test
+    fun flatPreset_isZeroOnAllBands() {
+        assertEquals(List(EQUALIZER_BAND_COUNT) { 0 }, EqualizerPresets.levelsFor(3))
+    }
+
+    @Test
+    fun heavyMetalPreset_expandedFromFiveBandCurve() {
+        assertEquals(
+            listOf(400, 389, 236, 149, 552, 859, 556, 277, 124, 0),
+            EqualizerPresets.levelsFor(5)
+        )
     }
 }

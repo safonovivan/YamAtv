@@ -1,5 +1,6 @@
 package com.safonov.yamatv14.player
 
+import android.content.Context
 import android.content.Intent
 import android.view.KeyEvent
 import androidx.core.content.IntentCompat
@@ -7,6 +8,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -15,7 +17,10 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -76,7 +81,7 @@ class PlaybackService : MediaSessionService() {
 
         lastCacheLimitMb = container.cacheLimit.limitMb.value
         lastAudioQuality = container.audioQuality.quality.value
-        // Эквалайзер (P10-04) создаётся на фиксированной сессии до первого AudioTrack.
+        // Эквалайзер (P15-01): контроллер применяет настройки к процессору в тракте ExoPlayer.
         runCatching { container.equalizer }
         cache = createCache(lastCacheLimitMb)
         val player = createPlayer(cache)
@@ -153,7 +158,8 @@ class PlaybackService : MediaSessionService() {
         cacheDataSourceFactory = cacheFactory
         val playbackDataSource: DataSource.Factory = cacheFactory ?: resolving
 
-        val player = ExoPlayer.Builder(this)
+        // P15-01: свой эквалайзер в аудиотракте ExoPlayer вместо системного аудиоэффекта.
+        val player = ExoPlayer.Builder(this, EqualizerRenderersFactory(this, container.equalizerProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -165,9 +171,6 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        // P10-04: та же фиксированная сессия, что у эквалайзера; при пересоздании плеера
-        // (кэш/качество) эффект остаётся привязан к ней.
-        player.setAudioSessionId(container.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updatePrefetch(player)
@@ -412,6 +415,25 @@ class PlaybackService : MediaSessionService() {
         const val WAVE_PRELOAD_THRESHOLD = 2
         const val WAVE_STATE_SETTLE_MS = 500L
     }
+}
+
+/**
+ * P15-01: фабрика рендеров с нашим эквалайзером в аудиотракте — [DefaultAudioSink] получает
+ * [EqualizerAudioProcessor] первым в цепочке (затем стандартные silence skipping и Sonic).
+ */
+private class EqualizerRenderersFactory(
+    context: Context,
+    private val processor: EqualizerAudioProcessor
+) : DefaultRenderersFactory(context) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean
+    ): AudioSink = DefaultAudioSink.Builder(context)
+        .setAudioProcessors(arrayOf<AudioProcessor>(processor))
+        .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+        .build()
 }
 
 private fun Int.toRepeatMode(): RepeatMode = when (this) {
