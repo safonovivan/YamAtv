@@ -80,8 +80,10 @@ import com.safonov.yamatv14.ui.screens.TrendsMixScreen
 import com.safonov.yamatv14.ui.screens.TrendsScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
+import com.safonov.yamatv14.ui.screens.LYRICS_QUEUE_KEY_PREFIX
 import com.safonov.yamatv14.ui.screens.PLAYER_LYRICS_KEY
 import com.safonov.yamatv14.ui.screens.PLAYER_QUEUE_KEY_PREFIX
+import com.safonov.yamatv14.ui.screens.PLAYER_SLOT
 import com.safonov.yamatv14.ui.screens.buildHomeRows
 import com.safonov.yamatv14.ui.screens.detailTopKey
 import com.safonov.yamatv14.ui.screens.detailTrackKey
@@ -931,6 +933,8 @@ private fun AuthorizedRoot(
             when {
                 showAutoDialog -> dismissAutoDialog()
                 waveSettingsOpen -> closeWaveSettings()
+                // P14-03: Back закрывает караоке; фокус возвращается на элемент плеера, где он
+                // был до открытия караоке (эффект ниже), без жёсткой привязки к кнопке.
                 lyricsState.visible -> container.lyrics.close()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
@@ -972,13 +976,6 @@ private fun AuthorizedRoot(
                         // сайдбара сама сбросила isLongClick и не вызвала onClick.
                         openSection(AppSection.HOME, "sidebar:home")
                         false
-                    } else if (lyricsState.visible) {
-                        // P14-01: экран «Текст» — пульт не двигает фокус под ним и не нажимает кнопки;
-                        // Back обрабатывает BackHandler выше.
-                        event.type == KeyEventType.KeyDown &&
-                            (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
-                                event.key == Key.DirectionLeft || event.key == Key.DirectionRight ||
-                                event.key == Key.DirectionCenter || event.key == Key.Enter)
                     } else if (waveSettingsOpen || showAutoDialog) {
                         false
                     } else {
@@ -991,7 +988,9 @@ private fun AuthorizedRoot(
                             playerOpen,
                             overlayControlKeys,
                             playerState.queue.size,
-                            playerState.currentIndex
+                            playerState.currentIndex,
+                            lyricsVisible = lyricsState.visible,
+                            reopenLyrics = { container.lyrics.reopenCurrent() }
                         )
                     }
                 }
@@ -1141,9 +1140,26 @@ private fun AuthorizedRoot(
                 // тиках 500 мс не перерисовывался весь экран.
                 val livePlayerState by player.state.collectAsStateWithLifecycle()
                 val liveTrack = livePlayerState.currentTrack
-                // P14-01: смена трека — отмена запроса; если экран «Текст» открыт — загрузка нового.
+                // P14-01/P14-02: смена трека — отмена запроса; если караоке открыто или кнопка
+                // «Текст» зафиксирована — загрузка текста нового трека и автопоказ при наличии.
                 LaunchedEffect(liveTrack?.id) {
                     container.lyrics.onTrackChanged(liveTrack)
+                }
+                // P14-03: после закрытия караоке (Back или автозакрытие на треке без текста) фокус
+                // возвращается на тот элемент плеера, где он был до открытия караоке — кнопка
+                // «Текст», play/pause, next/prev, карточка очереди и т.п.; без жёсткой привязки
+                // и без запасного варианта.
+                var lyricsWasVisible by remember { mutableStateOf(false) }
+                LaunchedEffect(lyricsState.visible) {
+                    if (lyricsState.visible) {
+                        lyricsWasVisible = true
+                    } else if (lyricsWasVisible) {
+                        lyricsWasVisible = false
+                        val target = coordinator.recall(PLAYER_SLOT)
+                        if (target != null && coordinator.isAttached(target)) {
+                            coordinator.request(target)
+                        }
+                    }
                 }
                 PlayerOverlay(
                     coordinator = coordinator,
@@ -1165,6 +1181,7 @@ private fun AuthorizedRoot(
                     durationMs = livePlayerState.durationMs,
                     repeatMode = livePlayerState.repeatMode,
                     shuffleEnabled = livePlayerState.shuffleEnabled,
+                    lyricsPinned = lyricsState.pinned,
                     source = livePlayerState.source,
                     onTogglePlayPause = { player.togglePlayPause() },
                     onToggleLike = {
@@ -1177,17 +1194,22 @@ private fun AuthorizedRoot(
                     onCycleRepeat = { player.cycleRepeat() },
                     onToggleShuffle = { player.toggleShuffle() },
                     onOpenWaveSettings = { waveSettingsOpen = true },
-                    onOpenLyrics = { liveTrack?.let { track -> container.lyrics.requestFor(track) } },
+                    onOpenLyrics = { liveTrack?.let { track -> container.lyrics.togglePin(track) } },
                     onSelectQueue = { index -> player.selectQueueItem(index) }
                 )
                 if (lyricsState.visible) {
-                    // P14-01: полноэкранный режим «Текст» поверх плеера (Back — назад).
+                    // P14-02: полноэкранное караоке поверх плеера: фазы (круги/строки → отсчёт
+                    // 3-2-1 → крупные строки), фон плеера и очередь внизу (Back — назад).
                     LyricsScreen(
                         track = liveTrack,
                         lines = lyricsState.lines,
                         positionMs = livePlayerState.positionMs,
                         isPlaying = livePlayerState.isPlaying,
-                        loading = lyricsState.loading
+                        loading = lyricsState.loading,
+                        queue = livePlayerState.queue,
+                        currentIndex = livePlayerState.currentIndex,
+                        coordinator = coordinator,
+                        onSelectQueue = { index -> player.selectQueueItem(index) }
                     )
                 }
             }
@@ -1268,10 +1290,38 @@ private fun handleDpad(
     overlayOpen: Boolean,
     overlayControlKeys: List<String>,
     overlayQueueCount: Int = 0,
-    overlayQueueIndex: Int = -1
+    overlayQueueIndex: Int = -1,
+    lyricsVisible: Boolean = false,
+    reopenLyrics: () -> Unit = {}
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
     val current = coordinator.currentKey ?: return false
+    if (lyricsVisible) {
+        // P14-02: экран «Текст» — фокус ходит только по очереди внизу; стрелки не трогают
+        // плеер под экраном, Back закрывает экран (BackHandler выше).
+        if (current.startsWith(LYRICS_QUEUE_KEY_PREFIX)) {
+            val index = current.removePrefix(LYRICS_QUEUE_KEY_PREFIX).toIntOrNull() ?: return true
+            return when (event.key) {
+                Key.DirectionLeft -> {
+                    if (index > 0) coordinator.request("$LYRICS_QUEUE_KEY_PREFIX${index - 1}")
+                    true
+                }
+                Key.DirectionRight -> {
+                    if (index < overlayQueueCount - 1) {
+                        coordinator.request("$LYRICS_QUEUE_KEY_PREFIX${index + 1}")
+                    }
+                    true
+                }
+                Key.DirectionUp, Key.DirectionDown -> true
+                else -> false
+            }
+        }
+        return when (event.key) {
+            Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight,
+            Key.DirectionCenter, Key.Enter -> true
+            else -> false
+        }
+    }
     if (overlayOpen) {
         if (current.startsWith(PLAYER_QUEUE_KEY_PREFIX)) {
             return when {
@@ -1279,7 +1329,11 @@ private fun handleDpad(
                     coordinator.request(AppSection.PLAYER.firstFocusKey)
                     true
                 }
-                event.key == Key.DirectionDown -> true
+                event.key == Key.DirectionDown -> {
+                    // P14-03: вниз из очереди плеера — снова караоке, если у трека есть текст.
+                    reopenLyrics()
+                    true
+                }
                 event.key == Key.DirectionLeft && current == "${PLAYER_QUEUE_KEY_PREFIX}0" -> true
                 event.key == Key.DirectionRight &&
                     current == "${PLAYER_QUEUE_KEY_PREFIX}${overlayQueueCount - 1}" -> true

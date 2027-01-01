@@ -49,12 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +70,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.safonov.yamatv14.data.model.Track
 import com.safonov.yamatv14.player.RepeatMode
+import com.safonov.yamatv14.ui.components.CoverBackdrop
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import com.safonov.yamatv14.ui.focus.RowAnchorBringIntoViewSpec
 import com.safonov.yamatv14.ui.focus.focusTarget
@@ -85,11 +83,14 @@ internal const val PLAYER_QUEUE_KEY_PREFIX = "player:queue:"
 /** P14-01: focusKey кнопки «Текст» (слева от Prev в ряду управления плеером). */
 internal const val PLAYER_LYRICS_KEY = "player:lyrics"
 
+/** P14-03: слот фокуса экрана плеера (кнопки и лента очереди) в FocusCoordinator. */
+internal const val PLAYER_SLOT = "overlay:player"
+
 /** Якорная колонка ленты очереди: 3-я видимая (0-based 2), как у полос Главной. */
 internal const val QUEUE_ANCHOR_COLUMN_INDEX = 2
-private val QUEUE_CARD_WIDTH = 190.dp
-private val QUEUE_CARD_SPACING = 12.dp
-private val QUEUE_ROW_PADDING = 24.dp
+internal val QUEUE_CARD_WIDTH = 190.dp
+internal val QUEUE_CARD_SPACING = 12.dp
+internal val QUEUE_ROW_PADDING = 24.dp
 
 /**
  * Номер первого видимого элемента ленты очереди, при котором текущий трек стоит в якорной
@@ -124,6 +125,8 @@ fun PlayerOverlay(
     durationMs: Long = 0L,
     repeatMode: RepeatMode = RepeatMode.OFF,
     shuffleEnabled: Boolean = false,
+    /** P14-02: кнопка «Текст» зафиксирована на сеанс (подсветка в ряду плеера). */
+    lyricsPinned: Boolean = false,
     /** Источник очереди для строки статуса: «Моя волна», «Жанры: Рок», «Плейлист «…»» и т.п. */
     source: String? = null,
     /** Фон-обложка как в эталоне (по умолчанию включена; переключатель — в P6-02). */
@@ -138,7 +141,7 @@ fun PlayerOverlay(
     onOpenLyrics: () -> Unit = {},
     onSelectQueue: (Int) -> Unit = {}
 ) {
-    val slot = "overlay:player"
+    val slot = PLAYER_SLOT
     val queueState = rememberLazyListState()
     val hasQueue = currentTrack != null && queue.isNotEmpty()
     val density = LocalDensity.current
@@ -157,29 +160,10 @@ fun PlayerOverlay(
     }
 
     Box(Modifier.fillMaxSize().background(Yam.Background)) {
-        // Фон-обложка как в эталоне: размытие 50 dp, прозрачность 0.5 и затемняющий градиент.
-        if (currentTrack != null && backgroundEnabled && currentTrack.coverUri != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(currentTrack.coverUri)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(50.dp)
-                    .graphicsLayer { alpha = 0.5f }
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0x33000000), Color(0x99000000))
-                        )
-                    )
-            )
+        // Фон-обложка как в эталоне: размытие 50 dp, прозрачность 0.5 и затемняющий градиент
+        // (на Android 11 и ниже — размытая уменьшенная копия, см. CoverBackdrop).
+        if (currentTrack != null && backgroundEnabled) {
+            CoverBackdrop(coverUri = currentTrack.coverUri)
         }
 
         Column(Modifier.fillMaxSize().padding(vertical = 28.dp)) {
@@ -272,16 +256,18 @@ fun PlayerOverlay(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // P14-01: кнопка «Текст» — слева от Prev (только при наличии текущего трека).
+                            // P14-01/P14-02: кнопка «Текст» — слева от Prev (только при наличии
+                            // текущего трека); тап фиксирует её на сеанс (акцентная иконка).
                             if (currentTrack != null) {
                                 PlayerRoundButton(
                                     icon = Icons.Rounded.Lyrics,
-                                    description = "Текст",
+                                    description = if (lyricsPinned) "Текст: закреплено" else "Текст",
                                     key = PLAYER_LYRICS_KEY,
                                     slot = slot,
                                     coordinator = coordinator,
                                     size = 58,
-                                    onClick = onOpenLyrics
+                                    onClick = onOpenLyrics,
+                                    active = lyricsPinned
                                 )
                                 Spacer(Modifier.width(18.dp))
                             }
@@ -485,7 +471,7 @@ private fun ProgressIndicator(positionMs: Long, durationMs: Long) {
 
 /** Карточка ленты очереди как в эталоне: 190×108 dp, обложка 64 dp, название и исполнитель. */
 @Composable
-private fun QueueCard(
+internal fun QueueCard(
     track: Track,
     selected: Boolean,
     onClick: () -> Unit,
