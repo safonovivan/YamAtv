@@ -72,6 +72,7 @@ import com.safonov.yamatv14.ui.navigation.AppSection
 import com.safonov.yamatv14.ui.screens.AllItemsScreen
 import com.safonov.yamatv14.ui.screens.DetailScreen
 import com.safonov.yamatv14.ui.screens.HomeScreen
+import com.safonov.yamatv14.ui.screens.LyricsScreen
 import com.safonov.yamatv14.ui.screens.PlayerOverlay
 import com.safonov.yamatv14.ui.screens.SectionScreen
 import com.safonov.yamatv14.ui.screens.TrendsAllScreen
@@ -79,6 +80,7 @@ import com.safonov.yamatv14.ui.screens.TrendsMixScreen
 import com.safonov.yamatv14.ui.screens.TrendsScreen
 import com.safonov.yamatv14.ui.screens.WaveTuningDialog
 import com.safonov.yamatv14.ui.screens.GENRES_TOP_KEY
+import com.safonov.yamatv14.ui.screens.PLAYER_LYRICS_KEY
 import com.safonov.yamatv14.ui.screens.PLAYER_QUEUE_KEY_PREFIX
 import com.safonov.yamatv14.ui.screens.buildHomeRows
 import com.safonov.yamatv14.ui.screens.detailTopKey
@@ -279,6 +281,8 @@ private fun AuthorizedRoot(
     val detailViewModel: DetailViewModel = viewModel()
     val detailState by detailViewModel.state.collectAsStateWithLifecycle()
     val player = container.player
+    // P14-01: состояние экрана «Текст» (тексты песен).
+    val lyricsState by container.lyrics.state.collectAsStateWithLifecycle()
     // Позиция обновляется каждые 500 мс; навигации и оверлею она не нужна — отсекаем тики,
     // а живую позицию для индикатора собирает сам оверлей.
     val playerState by remember(player) {
@@ -429,6 +433,7 @@ private fun AuthorizedRoot(
             playerOpen = false
             playerOrigin = null
             waveSettingsOpen = false
+            container.lyrics.close()
             if (!immediate) coordinator.request(origin)
         }
 
@@ -926,6 +931,7 @@ private fun AuthorizedRoot(
             when {
                 showAutoDialog -> dismissAutoDialog()
                 waveSettingsOpen -> closeWaveSettings()
+                lyricsState.visible -> container.lyrics.close()
                 playerOpen -> closePlayer()
                 detailOpen -> closeDetail()
                 trendsMixAll != null -> closeTrendsMixAll()
@@ -940,6 +946,8 @@ private fun AuthorizedRoot(
         // Видимые кнопки ряда плеера в порядке слева направо: пульт ходит по этому списку
         // явно, а не автотрассировкой Compose (иначе Left с Play/Pause уходил в сайдбар за оверлеем).
         val overlayControlKeys = buildList {
+            // P14-01: кнопка «Текст» — слева от Prev.
+            if (currentTrack != null) add(PLAYER_LYRICS_KEY)
             add("player:prev")
             add(AppSection.PLAYER.firstFocusKey)
             add("player:next")
@@ -964,6 +972,13 @@ private fun AuthorizedRoot(
                         // сайдбара сама сбросила isLongClick и не вызвала onClick.
                         openSection(AppSection.HOME, "sidebar:home")
                         false
+                    } else if (lyricsState.visible) {
+                        // P14-01: экран «Текст» — пульт не двигает фокус под ним и не нажимает кнопки;
+                        // Back обрабатывает BackHandler выше.
+                        event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
+                                event.key == Key.DirectionLeft || event.key == Key.DirectionRight ||
+                                event.key == Key.DirectionCenter || event.key == Key.Enter)
                     } else if (waveSettingsOpen || showAutoDialog) {
                         false
                     } else {
@@ -1126,6 +1141,10 @@ private fun AuthorizedRoot(
                 // тиках 500 мс не перерисовывался весь экран.
                 val livePlayerState by player.state.collectAsStateWithLifecycle()
                 val liveTrack = livePlayerState.currentTrack
+                // P14-01: смена трека — отмена запроса; если экран «Текст» открыт — загрузка нового.
+                LaunchedEffect(liveTrack?.id) {
+                    container.lyrics.onTrackChanged(liveTrack)
+                }
                 PlayerOverlay(
                     coordinator = coordinator,
                     currentTrack = liveTrack,
@@ -1158,8 +1177,19 @@ private fun AuthorizedRoot(
                     onCycleRepeat = { player.cycleRepeat() },
                     onToggleShuffle = { player.toggleShuffle() },
                     onOpenWaveSettings = { waveSettingsOpen = true },
+                    onOpenLyrics = { liveTrack?.let { track -> container.lyrics.requestFor(track) } },
                     onSelectQueue = { index -> player.selectQueueItem(index) }
                 )
+                if (lyricsState.visible) {
+                    // P14-01: полноэкранный режим «Текст» поверх плеера (Back — назад).
+                    LyricsScreen(
+                        track = liveTrack,
+                        lines = lyricsState.lines,
+                        positionMs = livePlayerState.positionMs,
+                        isPlaying = livePlayerState.isPlaying,
+                        loading = lyricsState.loading
+                    )
+                }
             }
             if (playerOpen && waveSettingsOpen) {
                 WaveTuningDialog(

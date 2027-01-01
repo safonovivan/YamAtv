@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -81,6 +82,9 @@ import com.safonov.yamatv14.ui.theme.Yam
 /** Префикс focusKey карточек очереди на экране плеера (`player:queue:<index>`). */
 internal const val PLAYER_QUEUE_KEY_PREFIX = "player:queue:"
 
+/** P14-01: focusKey кнопки «Текст» (слева от Prev в ряду управления плеером). */
+internal const val PLAYER_LYRICS_KEY = "player:lyrics"
+
 /** Якорная колонка ленты очереди: 3-я видимая (0-based 2), как у полос Главной. */
 internal const val QUEUE_ANCHOR_COLUMN_INDEX = 2
 private val QUEUE_CARD_WIDTH = 190.dp
@@ -131,6 +135,7 @@ fun PlayerOverlay(
     onCycleRepeat: () -> Unit = {},
     onToggleShuffle: () -> Unit = {},
     onOpenWaveSettings: () -> Unit = {},
+    onOpenLyrics: () -> Unit = {},
     onSelectQueue: (Int) -> Unit = {}
 ) {
     val slot = "overlay:player"
@@ -267,6 +272,19 @@ fun PlayerOverlay(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // P14-01: кнопка «Текст» — слева от Prev (только при наличии текущего трека).
+                            if (currentTrack != null) {
+                                PlayerRoundButton(
+                                    icon = Icons.Rounded.Lyrics,
+                                    description = "Текст",
+                                    key = PLAYER_LYRICS_KEY,
+                                    slot = slot,
+                                    coordinator = coordinator,
+                                    size = 58,
+                                    onClick = onOpenLyrics
+                                )
+                                Spacer(Modifier.width(18.dp))
+                            }
                             PlayerRoundButton(
                                 icon = Icons.Rounded.SkipPrevious,
                                 description = "Previous",

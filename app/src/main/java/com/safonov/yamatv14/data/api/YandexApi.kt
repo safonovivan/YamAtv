@@ -25,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.safonov.yamatv14.data.lyrics.lyricsPath
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -534,6 +535,19 @@ class YandexApi(
             }
         }
         return result
+    }
+
+    /**
+     * Текст трека (P14-01): синхронный LRC по `GET /tracks/{id}/lyrics` с подписью
+     * `timeStamp`/`sign`, затем скачивание по `result.downloadUrl`. Возвращает null, если
+     * сервер не дал ссылку; для формата TEXT (без таймкодов) — null: обычный текст не показываем.
+     */
+    suspend fun lyrics(token: String, trackId: String, durationMs: Long): String? {
+        val timeStamp = System.currentTimeMillis() / 1000L
+        val metaBody = network.get(lyricsPath(trackId, durationMs, timeStamp), token)
+        val meta = parseObject(metaBody).optJSONObject("result") ?: return null
+        val url = meta.strOrNull("downloadUrl") ?: return null
+        return network.get(url, token = null)
     }
 
     private fun parseObject(body: String): JSONObject = try {

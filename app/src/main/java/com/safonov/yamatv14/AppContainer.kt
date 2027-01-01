@@ -19,6 +19,7 @@ import com.safonov.yamatv14.data.stream.StreamResolver
 import com.safonov.yamatv14.data.update.UpdateManager
 import com.safonov.yamatv14.player.EqualizerAudioProcessor
 import com.safonov.yamatv14.player.EqualizerController
+import com.safonov.yamatv14.player.LyricsController
 import com.safonov.yamatv14.player.PlayerController
 import com.safonov.yamatv14.ui.focus.FocusCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,13 @@ class AppContainer(context: Context) {
     val equalizerProcessor = EqualizerAudioProcessor()
     val equalizer: EqualizerController by lazy {
         EqualizerController(equalizerProcessor, equalizerStore)
+    }
+    /** Тексты песен (P14-01): синхронный LRC по кнопке «Текст», кэш в памяти на сеанс. */
+    val lyrics: LyricsController by lazy {
+        LyricsController(appScope) { track ->
+            val token = authStore.getToken()
+            if (token.isNullOrBlank()) null else api.lyrics(token, track.id, track.durationMs)
+        }
     }
     val updateManager = UpdateManager(appContext, appScope)
     val repository: MusicRepository by lazy { MusicRepository(api, authStore) }
